@@ -12,12 +12,12 @@ sudo jellyfreedom doctor
 On a brand-new install, expect complaints in exactly three groups, and nothing else:
 
 - **Connections not configured** — `tmdb`, `prowlarr` and `jellyfin` are "NOT configured",
-  and Jellyfin "refuses the orchestrator" because it has no API key yet. Fixed in step 5.
+  and Jellyfin "refuses the orchestrator" because it has no API key yet. Fixed in step 6.
 - **No indexers yet** — "Prowlarr has ZERO indexers configured", or "could not determine how
-  many indexers are configured" while Prowlarr's key is not set. Steps 3 and 5.
-- **No WireGuard tunnel is up**, and the VPN proxy "did not reach the internet". Fixed in
-  step 6. This is not a fault: until you activate a config, torrent and pasted-link traffic
-  is blocked rather than leaked.
+  many indexers are configured" while Prowlarr's key is not set. Steps 4 and 6.
+- **No WireGuard tunnel is up**, the VPN proxy "did not reach the internet", and Prowlarr's
+  searches "cannot leave right now". Fixed in step 3. This is not a fault: until you activate
+  a config, torrent traffic, indexer searches and pasted links are blocked rather than leaked.
 
 Anything else — a service that is not active, TorrServer not answering, FlareSolverr running
 as root — is a real problem; see [troubleshooting.md](troubleshooting.md).
@@ -60,7 +60,43 @@ works; fixing it now avoids the confusion.
 
 ---
 
-## 3. Add indexers to Prowlarr — the required step that reports nothing
+## 3. Upload and activate a WireGuard config
+
+Do this before adding indexers. Prowlarr's searches go through the VPN and fail closed, so
+until a tunnel is up, Prowlarr cannot reach a single indexer, and its **Test** button fails on
+every one you add.
+
+**Dashboard → VPN → Configurations → Upload**, pick your `.conf`, then **Activate**.
+
+- Any provider works, or self-hosted. Nothing is Proton-specific.
+- **Choose a server your provider flags as P2P.** This matters more than anything else in
+  this document. On a non-P2P or strict-NAT server, torrents connect to dozens of seeders and
+  then transfer **zero bytes** — it looks precisely like a bug and is not one.
+- Upload never activates by itself; activation is an explicit click.
+- Activation is verified: the tunnel must complete a real handshake or the previous config is
+  restored and you get an error. "Activated" means the tunnel is genuinely up.
+- Directives that `wg-quick` would execute as root (`PostUp`, `PostDown`, `PreUp`,
+  `PreDown`) plus `Table`, `SaveConfig` and `DNS` are stripped from the file. This is
+  deliberate; the UI tells you what was removed. DNS inside the namespace is handled
+  separately, so a stripped `DNS =` line costs you nothing.
+
+Verify:
+
+```bash
+sudo /opt/vpntorrent/jf-netns-helper status     # the tunnel, key material filtered out
+sudo /opt/vpntorrent/jf-netns-helper exit-ip    # must NOT equal your real public IP
+curl -s https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p'   # your real public IP
+```
+
+If those two addresses match, torrent traffic is not going through the VPN. Stop and fix it
+before doing anything else — `jellyfreedom doctor` fails loudly on exactly this.
+
+`sudo jellyfreedom doctor prowlarr` makes the same check for searches: it should end with
+"Prowlarr's searches leave from the VPN's address".
+
+---
+
+## 4. Add indexers to Prowlarr — the required step that reports nothing
 
 Open Prowlarr at `http://<your-server>:9696`. It asks for a login: on a fresh install the
 installer created one for it, so Prowlarr is never open to your whole network without one.
@@ -79,10 +115,11 @@ indexers returns empty results forever**, with no error anywhere explaining why.
 most common "it's broken" report there is.
 
 1. **Settings → General** — the **API Key**. The installer normally detects this from
-   Prowlarr's own config and pre-fills it for you, so step 5 may already be done — check
+   Prowlarr's own config and pre-fills it for you, so step 6 may already be done — check
    there before copying it by hand.
 2. **Indexers → Add Indexer** — add the indexers you intend to use.
-3. Use **Test** on each one. Green is the only acceptable result.
+3. Use **Test** on each one. Green is the only acceptable result. If every test fails with a
+   connection error, the VPN is not up: go back to step 3.
 
 Then confirm it end to end from a shell:
 
@@ -90,11 +127,11 @@ Then confirm it end to end from a shell:
 curl -s "http://127.0.0.1:9696/api/v1/indexer?apikey=<PROWLARR_KEY>" | jq length
 ```
 
-Anything other than a number greater than zero means step 3 is not finished.
+Anything other than a number greater than zero means step 4 is not finished.
 
 ---
 
-## 4. Add the FlareSolverr proxy in Prowlarr — and tag it
+## 5. Add the FlareSolverr proxy in Prowlarr — and tag it
 
 Installing FlareSolverr does **nothing on its own**. Prowlarr will not use it until it is
 configured as an indexer proxy and that proxy's tag is attached to the indexers that need it.
@@ -106,7 +143,8 @@ makes every search slow or failing, which is worse than not having one.) You sti
 **attach the tag to the indexers that need it** — that part is a per-indexer choice.
 
 To check whether the proxy already exists, open **Settings → Indexers → Indexer Proxies** in
-Prowlarr. If a `FlareSolverr` entry is there, skip to step 3 below and just tag your indexers.
+Prowlarr. If a `FlareSolverr` entry is there, skip to the last step below and just tag your
+indexers.
 
 To add it by hand:
 
@@ -134,7 +172,7 @@ failure presents to you as "searches return nothing".
 
 ---
 
-## 5. Connect the orchestrator: TMDB, Prowlarr, Jellyfin
+## 6. Connect the orchestrator: TMDB, Prowlarr, Jellyfin
 
 Get the two remaining keys:
 
@@ -148,7 +186,7 @@ Then in the JellyFreedom dashboard: **Settings → Connections**
 |---|---|
 | TMDB API key | your key |
 | Prowlarr URL | `http://127.0.0.1:9696` |
-| Prowlarr API key | from step 3 |
+| Prowlarr API key | from step 4 |
 | Jellyfin URL | `http://127.0.0.1:8096` |
 | Jellyfin API key | from above |
 | TorrServer URL | `http://10.42.0.2:8090` (leave as installed) |
@@ -156,35 +194,6 @@ Then in the JellyFreedom dashboard: **Settings → Connections**
 Keys entered here are stored server-side and are never sent back to the browser. Use **Test**
 on each. You can put them in `config.yaml` instead, but the dashboard is preferred — see
 [configuration.md](configuration.md) for how the two interact.
-
----
-
-## 6. Upload and activate a WireGuard config
-
-**Dashboard → VPN → Configurations → Upload**, pick your `.conf`, then **Activate**.
-
-- Any provider works, or self-hosted. Nothing is Proton-specific.
-- **Choose a server your provider flags as P2P.** This matters more than anything else in
-  this document. On a non-P2P or strict-NAT server, torrents connect to dozens of seeders and
-  then transfer **zero bytes** — it looks precisely like a bug and is not one.
-- Upload never activates by itself; activation is an explicit click.
-- Activation is verified: the tunnel must complete a real handshake or the previous config is
-  restored and you get an error. "Activated" means the tunnel is genuinely up.
-- Directives that `wg-quick` would execute as root (`PostUp`, `PostDown`, `PreUp`,
-  `PreDown`) plus `Table`, `SaveConfig` and `DNS` are stripped from the file. This is
-  deliberate; the UI tells you what was removed. DNS inside the namespace is handled
-  separately, so a stripped `DNS =` line costs you nothing.
-
-Verify:
-
-```bash
-sudo /opt/vpntorrent/jf-netns-helper status     # the tunnel, key material filtered out
-sudo /opt/vpntorrent/jf-netns-helper exit-ip    # must NOT equal your real public IP
-curl -s https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p'   # your real public IP
-```
-
-If those two addresses match, torrent traffic is not going through the VPN. Stop and fix it
-before doing anything else — `jellyfreedom doctor` fails loudly on exactly this.
 
 ---
 

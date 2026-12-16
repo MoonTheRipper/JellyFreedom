@@ -3,8 +3,10 @@
 ### Can I use it without a VPN?
 
 Not as installed, no. TorrServer runs inside a network namespace whose only way out is the
-WireGuard tunnel, and with no tunnel that namespace is deny-all: torrents reach nothing. That
-is the design, not a licence check.
+WireGuard tunnel, and with no tunnel that namespace is deny-all: torrents reach nothing.
+Prowlarr's searches go through the same tunnel, so without one nothing can be searched
+either. That is the design, not a licence check. (Prowlarr alone can be taken out of the VPN
+with `sudo /opt/jellyfreedom/install.sh --prowlarr-direct`.)
 
 If you genuinely want to run without one, you would have to run TorrServer yourself on the
 host network and point `torrserver.base_url` at it instead of `10.42.0.2:8090`. Nothing in

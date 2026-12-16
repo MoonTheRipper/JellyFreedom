@@ -29,6 +29,43 @@ if [ "$PURGE" = 1 ] && [ "${ASSUME_YES:-0}" != 1 ]; then
   [ "$reply" = "PURGE" ] || { echo "aborted."; exit 1; }
 fi
 
+# Prowlarr outlives a plain uninstall, so undo what the installer set on it: the proxy setting
+# that points into a namespace about to vanish, and the filter that confines Prowlarr to it.
+# Left behind, every search would fail. A proxy the operator set is not ours, and stays.
+PW_DROPIN=/etc/systemd/system/prowlarr.service.d/20-jellyfreedom-vpn.conf
+if [ "$ALL" != 1 ] && [ -f /var/lib/prowlarr/config.xml ]; then
+  say "switching Prowlarr back to this machine's own connection"
+  pw_key="$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' /var/lib/prowlarr/config.xml | head -1)"
+  vip="$(sed -n 's/^VETH_VPN_IP=//p' /run/vpntorrent/netns.env 2>/dev/null | head -1)"
+  t="$(umask 077 && mktemp -d)"
+  if [ -n "$pw_key" ] && curl -4 -fsS --max-time 10 -H "X-Api-Key: $pw_key" -o "$t/host.json" \
+       http://127.0.0.1:9696/api/v1/config/host 2>/dev/null \
+     && python3 - "$t/host.json" "${vip:-10.42.0.2}" > "$t/put.json" 2>/dev/null <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+ours = (d.get("proxyEnabled") and str(d.get("proxyType", "")).lower() == "socks5"
+        and d.get("proxyHostname") == sys.argv[2] and str(d.get("proxyPort")) == "1080")
+if not ours:
+    sys.exit(1)
+d["proxyEnabled"] = False
+print(json.dumps(d))
+PYEOF
+  then
+    if curl -4 -fsS --max-time 15 -o /dev/null -X PUT -H "X-Api-Key: $pw_key" -H 'Content-Type: application/json' \
+         --data-binary @"$t/put.json" http://127.0.0.1:9696/api/v1/config/host 2>/dev/null; then
+      echo "  switched off Prowlarr's VPN proxy"
+    else
+      echo "  could not switch off Prowlarr's VPN proxy — do it under Settings → General → Proxy"
+    fi
+  fi
+  rm -rf "$t"
+fi
+if [ -f "$PW_DROPIN" ]; then
+  rm -f "$PW_DROPIN"; rmdir "${PW_DROPIN%/*}" 2>/dev/null || true
+  systemctl daemon-reload 2>/dev/null || true
+  [ "$ALL" = 1 ] || systemctl try-restart prowlarr.service 2>/dev/null || true
+fi
+
 say "stopping and disabling services"
 UNITS="jellyfreedom.service jf-netnsproxy.service jf-tmpreaper.timer jf-tmpreaper.service
        vpntorrent-watchdog.timer vpntorrent-watchdog.service

@@ -188,12 +188,16 @@ at all.
 
 ## 8. Privacy and network model
 
-- **Only torrent traffic is tunnelled.** TorrServer runs in a network namespace whose sole
+- **Torrent traffic is tunnelled.** TorrServer runs in a network namespace whose sole
   default route is the WireGuard interface, with an `OUTPUT DROP` policy as a second layer.
+- **So are indexer searches and pasted links**, through `jf-netnsproxy`, a SOCKS5 proxy
+  inside that namespace ([D21](decisions.md#d21--a-socks-proxy-inside-the-namespace-not-a-privileged-orchestrator)).
+  Prowlarr's proxy setting points at it, and a systemd `IPAddressDeny` filter on
+  `prowlarr.service` stops Prowlarr reaching any public address without it, so searches
+  fail closed. FlareSolverr inherits the proxy from Prowlarr per request ([D25](decisions.md#d25--prowlarr-searches-through-the-namespace-proxy-confined-by-a-systemd-filter)).
 - **Jellyfin ↔ client stays on the LAN.** Tunnelling it would only add latency.
-- **Indexer and metadata lookups leave over the real IP.** This is a deliberate scoping
-  decision, not an oversight — see [security.md](../security.md) for what that means in
-  practice.
+- **Metadata lookups (TMDB) leave over the real IP.** See [security.md](../security.md) for
+  what that means in practice.
 - Remote access is the operator's problem: a private overlay network (Tailscale, WireGuard) or
   an authenticating proxy. Nothing here assumes a public IP, and nothing here should be given
   one.

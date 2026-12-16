@@ -537,8 +537,17 @@ no direct-connection fallback in the code — with no proxy configured the featu
 itself. The DNS lookup is tunnelled too (`socks5h://`), so no query for the site's domain
 leaves over the host connection.
 
-Indexer searches (Prowlarr, FlareSolverr) and metadata lookups (TMDB) still leave over the
-host connection with your real address, as they always have.
+Indexer searches go through the same proxy. The installer points Prowlarr's proxy setting
+at `jf-netnsproxy`, and FlareSolverr receives that proxy from Prowlarr with each request. A
+systemd `IPAddressDeny` filter on `prowlarr.service` lets Prowlarr reach only this machine,
+private networks and the namespace link, so a switched-off proxy setting means failed
+searches, not direct ones. The installer verifies that systemd enforces the filter. The
+operator can opt out (`install.sh --prowlarr-direct`), and a proxy the operator configured
+is never replaced. One measured gap remains: while FlareSolverr solves a Cloudflare challenge,
+its browser sends WebRTC STUN over UDP outside the tunnel, which can reveal the host's real
+address to Cloudflare (`docs/dev/roadmap.md`).
+
+Metadata lookups (TMDB) still leave over the host connection with your real address.
 
 ### Third-party components
 

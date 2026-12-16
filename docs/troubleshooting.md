@@ -76,7 +76,23 @@ curl -s "http://127.0.0.1:9696/api/v1/indexer?apikey=<PROWLARR_KEY>" | jq length
 Add Indexer**, add at least one, and **Test** it. `jellyfreedom doctor prowlarr` reports this
 count for you when the orchestrator is running.
 
-### 2. FlareSolverr is up but cannot fetch pages
+### 2. The VPN is down, so Prowlarr cannot reach any indexer
+
+Prowlarr searches through the VPN and fails closed. With no tunnel up, every indexer fails,
+and so does every indexer **Test** in Prowlarr's UI, with a connection or timeout error. This
+is the design working: the search did not go out over your own connection.
+
+```bash
+sudo jellyfreedom doctor prowlarr
+```
+
+"Prowlarr's searches cannot leave right now" means the tunnel is down or `jf-netnsproxy` is
+not running. Check the VPN section of `jellyfreedom doctor`, or activate a config under
+**Dashboard → VPN**. "Prowlarr's proxy is switched off, so every search fails" means someone
+turned it off under **Settings → General → Proxy**. Turn it back on, or run
+`sudo jellyfreedom repair`.
+
+### 3. FlareSolverr is up but cannot fetch pages
 
 FlareSolverr passing a `GET /` check proves only that the **browser launched**. Its startup
 self-test reads the binary's version and user agent and **navigates nowhere**, so a browser
@@ -91,21 +107,21 @@ curl -s -XPOST http://127.0.0.1:8191/v1 \
 `"status": "ok"` is the only acceptable answer. Anything else, with FlareSolverr apparently
 "running", **is** your empty-search problem. See the FlareSolverr section below.
 
-### 3. FlareSolverr is not attached to your indexers
+### 4. FlareSolverr is not attached to your indexers
 
 Installing FlareSolverr does nothing by itself. Prowlarr uses it only if you have added it as
 an **indexer proxy** and put its **tag on each indexer**. See
-[first-run.md §4](first-run.md). An untagged Cloudflare-protected indexer fails no matter how
+[first-run.md §5](first-run.md). An untagged Cloudflare-protected indexer fails no matter how
 healthy FlareSolverr is.
 
-### 4. The first search after idle just times out
+### 5. The first search after idle just times out
 
 Waking FlareSolverr and cold indexers can take **90 seconds or more**, and the request may
 fail with a deadline error. Warm searches return in well under a second. Retry; the
 `indexer-warmup` background task (every 20 minutes) keeps things warm after that. You can run
 it by hand from the dashboard's **Tasks** panel.
 
-### 5. TMDB is not configured
+### 6. TMDB is not configured
 
 No TMDB key means no search results at all, because the search box queries TMDB, not the
 indexers.
@@ -117,7 +133,7 @@ curl -s http://127.0.0.1:1990/api/configured
 Every one of `tmdb`, `prowlarr`, `jellyfin`, `torrserver` should be `true`. Fix in
 **Dashboard → Settings → Connections**.
 
-### 6. Nothing is seeded
+### 7. Nothing is seeded
 
 Old or niche episodes genuinely may not have a well-seeded release right now. The picker
 requires a minimum seeder count (default 5) and rejects CAM/telesync rips. Lower
@@ -249,6 +265,15 @@ journalctl -u prowlarr -n 50 --no-pager
   `ssh -L 9696:127.0.0.1:9696 <you>@<server>`, then open `http://localhost:9696` — or, once it
   has a login, set `<BindAddress>*</BindAddress>` in `/var/lib/prowlarr/config.xml` and
   `sudo systemctl restart prowlarr`.
+- **It does not open from another machine, and it is not bound to `127.0.0.1`:** Prowlarr
+  answers private addresses only (the LAN, Tailscale, this machine), because of the filter
+  that keeps its searches in the VPN. Open it by the server's LAN IPv4 address. A device
+  reaching it on a public address, or a public IPv6 address, gets no answer.
+- **Sonarr or Radarr on another machine stopped syncing:** give Prowlarr their IP address,
+  or a `.lan`, `.local`, `.home.arpa`, `.internal` or `.ts.net` name. Prowlarr sends every
+  other name to the VPN proxy, and the proxy refuses to dial back into your LAN.
+- **You need Prowlarr on your own address** (a private tracker that bans VPN addresses):
+  `sudo /opt/jellyfreedom/install.sh --prowlarr-direct`. Undo it with `--prowlarr-vpn`.
 
 ---
 

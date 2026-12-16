@@ -318,6 +318,81 @@ if section prowlarr "Prowlarr"; then
                "open http://<this-host>:9696${pl_login} → Indexers → Add. Without one, every search returns nothing and the UI cannot tell you why." ;;
       *)  pass "$n indexer(s) configured" ;;
     esac
+
+    # Searches go through the VPN and fail closed (docs/dev/decisions.md D25). Three facts,
+    # each checked on its own: the filter, the proxy setting, and where the proxy exits.
+    if [ -f "$CONF_DIR/prowlarr-direct" ]; then
+      warn "Prowlarr searches from this machine's own address — you opted out of the VPN" \
+           "to route them through the VPN again: sudo /opt/jellyfreedom/install.sh --prowlarr-vpn"
+    else
+      pw_state=""
+      if is_root && [ -r /var/lib/prowlarr/config.xml ]; then
+        pw_key="$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' /var/lib/prowlarr/config.xml | head -1)"
+        pw_state="$(curl -4 -s --max-time 8 -H "X-Api-Key: $pw_key" http://127.0.0.1:9696/api/v1/config/host 2>/dev/null \
+          | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("proxyEnabled"):
+    print("off")
+elif str(d.get("proxyType", "")).lower() == "socks5" and d.get("proxyHostname") == sys.argv[1] and str(d.get("proxyPort")) == "1080":
+    print("ours")
+else:
+    print("other %s:%s" % (d.get("proxyHostname"), d.get("proxyPort")))' "$TS_HOST" 2>/dev/null)"
+      fi
+      pw_deny="$(systemctl show -p IPAddressDeny --value prowlarr.service 2>/dev/null)"
+      pw_own=0; case "$pw_state" in other\ *) pw_own=1 ;; esac   # the operator's own proxy
+
+      case "$pw_state" in
+        ours) pass "Prowlarr's proxy is JellyFreedom's VPN proxy ($TS_HOST:1080)" ;;
+        off)  if [ -n "$pw_deny" ]; then
+                fail "Prowlarr's proxy is switched off, so every search fails" \
+                     "switch it back on under Settings → General → Proxy, or run: sudo jellyfreedom repair"
+              else
+                fail "Prowlarr's proxy is switched off — searches leave from this machine's own address" "sudo jellyfreedom repair"
+              fi ;;
+        other\ *) warn "Prowlarr uses a proxy of its own (${pw_state#other }), not JellyFreedom's VPN" \
+                       "to use the VPN instead: switch it off under Settings → General → Proxy, then: sudo jellyfreedom repair" ;;
+        *)    info "Prowlarr's proxy setting not checked — re-run with sudo" ;;
+      esac
+
+      if [ -n "$pw_deny" ]; then
+        # A unit that says "deny" proves nothing on a kernel without cgroup-BPF: systemd
+        # warns and runs it unfiltered. A throwaway unit with the same deny-all must not
+        # reach Prowlarr on localhost — and an unfiltered one must, or the test means nothing.
+        if is_root && have systemd-run; then
+          u="systemd-run --quiet --wait --pipe --collect"
+          if ! $u curl -4 -s -o /dev/null --max-time 3 http://127.0.0.1:9696/ping >/dev/null 2>&1; then
+            info "could not test whether the filter is enforced (systemd-run failed)"
+          elif $u -p IPAddressDeny=any curl -4 -s -o /dev/null --max-time 3 http://127.0.0.1:9696/ping >/dev/null 2>&1; then
+            fail "systemd does not enforce IPAddressDeny on this system, so Prowlarr is NOT confined" \
+                 "searches still use the VPN while its proxy setting stays on. The filter needs cgroup v2 with BPF support."
+          else
+            pass "Prowlarr cannot reach the internet except through the VPN (IPAddressDeny, enforced)"
+          fi
+        else
+          pass "Prowlarr is confined to this machine, the LAN and the VPN (IPAddressDeny)"
+        fi
+      elif [ "$pw_own" = 0 ]; then
+        fail "nothing stops Prowlarr reaching indexers directly from this machine's own address" "sudo jellyfreedom repair"
+      fi
+
+      # Where a search actually leaves from. Any local account can reach the proxy, so this
+      # needs no root.
+      if [ "$pw_own" = 0 ] && have curl; then
+        vpn_ip="$(curl -4 -s --max-time 10 --socks5-hostname "$TS_HOST:1080" https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p')"
+        if [ -z "$vpn_ip" ]; then
+          warn "Prowlarr's searches cannot leave right now: the VPN is down or jf-netnsproxy is not running" \
+               "expected until you activate a VPN config ($ORCH_URL/dashboard/ → VPN). Until then searches fail; they never fall back to your own address."
+        else
+          host_ip="$(curl -4 -s --max-time 8 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p')"
+          if [ -n "$host_ip" ] && [ "$vpn_ip" = "$host_ip" ]; then
+            fail "the VPN proxy exits from this machine's own address ($vpn_ip)" "see the VPN section below"
+          else
+            pass "Prowlarr's searches leave from the VPN's address ($vpn_ip)"
+          fi
+        fi
+      fi
+    fi
   else
     fail "Prowlarr not answering on 9696 (HTTP ${st:-no response})" "systemctl status prowlarr ; journalctl -u prowlarr -n 50"
   fi

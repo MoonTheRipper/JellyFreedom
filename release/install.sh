@@ -9,6 +9,8 @@
 #   sudo ./install.sh --repair X      force-reinstall one component
 #   sudo ./install.sh --only X        install only one component
 #   sudo ./install.sh --skip-preflight
+#   sudo ./install.sh --prowlarr-direct  let Prowlarr search from this machine's own address
+#   sudo ./install.sh --prowlarr-vpn     undo that: searches through the VPN again (default)
 #
 # PRINCIPLES (learned the hard way — see the comments at each site):
 #   * Never destroy something we cannot rebuild. Rename, never truncate.
@@ -118,13 +120,15 @@ hint(){ printf '      → %s\n' "$*"; }
 declare -A STATUS
 mark(){ STATUS["$1"]="$2"; }
 
-ONLY=""; REPAIR=""; SKIP_PREFLIGHT=0
+ONLY=""; REPAIR=""; SKIP_PREFLIGHT=0; PROWLARR_ROUTE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repair) REPAIR="${2:-all}"; shift 2 ;;
     --only)   ONLY="${2:-}"; shift 2 ;;
     --skip-preflight) SKIP_PREFLIGHT=1; shift ;;
-    --help|-h) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --prowlarr-direct) PROWLARR_ROUTE=direct; shift ;;
+    --prowlarr-vpn)    PROWLARR_ROUTE=vpn; shift ;;
+    --help|-h) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) err "unknown option: $1"; exit 2 ;;
   esac
 done
@@ -179,9 +183,10 @@ summary(){
 Next steps:
   1. Open the dashboard:  http://<this-host>:1990/dashboard/  — create the admin account.
   2. Settings → Connections: set your TMDB key, and the Prowlarr / Jellyfin URLs + keys.
-  3. IMPORTANT: open Prowlarr at http://<this-host>:9696 and add at least one indexer.${pl_login}
+  3. VPN → upload a WireGuard .conf from any provider (pick a P2P-friendly server) → Activate.
+     Do this first: Prowlarr searches through the VPN, so it cannot reach indexers without it.
+  4. IMPORTANT: open Prowlarr at http://<this-host>:9696 and add at least one indexer.${pl_login}
      With zero indexers every search returns nothing and no error explains why.
-  4. VPN → upload a WireGuard .conf from any provider (pick a P2P-friendly server) → Activate.
   5. In Jellyfin, add these as libraries:  ${LIB_ROOT#"$D"}/movies  and  ${LIB_ROOT#"$D"}/tv
   6. Check everything:  sudo jellyfreedom doctor
 
@@ -1225,7 +1230,7 @@ if [ -n "$D" ]; then
   if [ "$TS_REPLACED" = 1 ]; then systemctl reset-failed torrserver-netns.service; systemctl restart torrserver-netns.service; fi
   if [ -x "$FS_DIR/flaresolverr" ]; then systemctl enable --now flaresolverr.service; fi
   systemctl enable --now vpntorrent-portforward.service vpntorrent-watchdog.timer jf-tmpreaper.timer
-  if [ -x "$YTDLP_BIN" ]; then systemctl enable --now jf-netnsproxy.service; fi
+  systemctl enable --now jf-netnsproxy.service
   systemctl enable --now jellyfreedom.service
 else
   systemctl daemon-reload
@@ -1246,30 +1251,30 @@ else
   if [ -x "$FS_DIR/flaresolverr" ]; then start_unit flaresolverr.service || mark flaresolverr "failed to start"; fi
   start_unit vpntorrent-portforward.service || true
   # The in-namespace proxy. Started BEFORE the orchestrator so the first extraction has
-  # somewhere to dial; only started at all when there is an extractor to use it, since
-  # without yt-dlp it would be a listening socket with no caller.
+  # somewhere to dial. Always started: it used to run only when yt-dlp was installed, but
+  # Prowlarr's searches go through it too now (see prowlarr_route_via_vpn), so without it
+  # every search fails — closed, as designed, but failed.
   #
   # A restart, not enable --now: on an upgrade the unit is already active and running the
   # OLD binary, and `enable --now` would report success while leaving it there — the same
   # trap the orchestrator's own line below documents.
-  if [ -x "$YTDLP_BIN" ]; then
-    systemctl enable jf-netnsproxy.service >/dev/null 2>&1 || true
-    # Clear the start-limit first. A machine upgrading FROM the broken 0.5.3 has a unit
-    # that failed five times in a row, and systemd then refuses every further start with
-    # "Start request repeated too quickly" — including the one that would run the fixed
-    # unit. Without this the fix installs correctly and still never runs, and the user
-    # gets a successful update followed by a dead proxy.
-    systemctl reset-failed jf-netnsproxy.service >/dev/null 2>&1 || true
-    systemctl restart jf-netnsproxy.service >/dev/null 2>&1 || true
-    # `systemctl restart` returns once the process has forked, not once it has stayed up.
-    # This unit fails ~200ms in when it cannot read the veth, so restart reported success
-    # while the service was already dead and "websources ready" was printed over a service
-    # that had failed. Ask again after it has had a moment to fall over.
-    sleep 1
-    if systemctl is-active --quiet jf-netnsproxy.service; then ok "jf-netnsproxy.service"
-    else warn "jf-netnsproxy did not stay up — web sources will be unavailable"
-         hint "journalctl -u jf-netnsproxy -n 50 --no-pager"
-         mark websources "proxy failed to start"; fi
+  systemctl enable jf-netnsproxy.service >/dev/null 2>&1 || true
+  # Clear the start-limit first. A machine upgrading FROM the broken 0.5.3 has a unit
+  # that failed five times in a row, and systemd then refuses every further start with
+  # "Start request repeated too quickly" — including the one that would run the fixed
+  # unit. Without this the fix installs correctly and still never runs, and the user
+  # gets a successful update followed by a dead proxy.
+  systemctl reset-failed jf-netnsproxy.service >/dev/null 2>&1 || true
+  systemctl restart jf-netnsproxy.service >/dev/null 2>&1 || true
+  # `systemctl restart` returns once the process has forked, not once it has stayed up.
+  # This unit fails ~200ms in when it cannot read the veth, so restart reported success
+  # while the service was already dead and "websources ready" was printed over a service
+  # that had failed. Ask again after it has had a moment to fall over.
+  sleep 1
+  if systemctl is-active --quiet jf-netnsproxy.service; then ok "jf-netnsproxy.service"
+  else warn "jf-netnsproxy did not stay up — Prowlarr searches and web sources will fail (closed) until it does"
+       hint "journalctl -u jf-netnsproxy -n 50 --no-pager"
+       if [ -x "$YTDLP_BIN" ]; then mark websources "proxy failed to start"; fi
   fi
   systemctl enable --now vpntorrent-watchdog.timer >/dev/null 2>&1 || true
   # Fire it once now rather than waiting an hour: an install that warned about a full
@@ -1587,10 +1592,13 @@ PYEOF
 
   # Register FlareSolverr with Prowlarr — but ONLY if it actually works. Pointing Prowlarr at
   # a dead proxy would make every search slow or failing, which is worse than not having it.
-  if [ "${STATUS[flaresolverr]:-}" != "ok" ]; then
-    return 0
+  if [ "${STATUS[flaresolverr]:-}" = "ok" ]; then
+    prowlarr_register_flaresolverr "$pw_key"
   fi
-  prowlarr_register_flaresolverr "$pw_key"
+
+  # Last, because it can restart Prowlarr, and because it must happen whatever became of
+  # FlareSolverr: it is what keeps the user's search terms off their home address.
+  prowlarr_route_via_vpn "$pw_key"
 }
 
 # prowlarr_register_flaresolverr <api key> — add FlareSolverr as an indexer proxy behind a
@@ -1618,7 +1626,11 @@ print(json.load(sys.stdin).get("id", ""))' 2>/dev/null)"
   case "$tag_id" in
     ""|*[!0-9]*) warn "could not create a Prowlarr tag for FlareSolverr"; return 0 ;;
   esac
-  if curl -4 -fsS --max-time 15 -H "$hdr" -H 'Content-Type: application/json' -X POST "$PROWLARR_API/indexerproxy" \
+  # forceSave: Prowlarr tests a new proxy before saving it, and FlareSolverr's test fetches a
+  # page through Prowlarr's own proxy setting — the VPN. On a fresh install no VPN config is
+  # active yet, so the test fails and the proxy would never be saved. The probe above has
+  # already proved FlareSolverr fetches pages, which is all the test would have checked.
+  if curl -4 -fsS --max-time 15 -H "$hdr" -H 'Content-Type: application/json' -X POST "$PROWLARR_API/indexerproxy?forceSave=true" \
        -d "{\"name\":\"FlareSolverr\",\"implementation\":\"FlareSolverr\",\"configContract\":\"FlareSolverrSettings\",\"tags\":[$tag_id],\"fields\":[{\"name\":\"host\",\"value\":\"http://127.0.0.1:8191/\"},{\"name\":\"requestTimeout\",\"value\":60}]}" \
        >/dev/null 2>&1; then
     ok "registered FlareSolverr as a Prowlarr indexer proxy (tag: flaresolverr)"
@@ -1627,6 +1639,230 @@ print(json.load(sys.stdin).get("id", ""))' 2>/dev/null)"
     warn "could not register the FlareSolverr proxy in Prowlarr — add it manually under Settings → Indexer Proxies"
   fi
 }
+
+# ==========================================================================================
+# Prowlarr's searches go through the VPN, and fail closed
+#
+# Originally only torrent traffic was tunnelled. Prowlarr and FlareSolverr ran on the host
+# and reached indexers from the user's own address, search terms and all — and some ISPs
+# block those sites outright. (docs/dev/decisions.md D25.)
+#
+# Prowlarr itself stays in the host namespace: it serves its UI to the LAN and talks to
+# Sonarr/Radarr there. Moving it into `vpntorrent` would need a port forward for the UI and
+# would cut it off from the LAN. Instead, two layers, the same shape as the namespace's own
+# kill switch:
+#
+#   1. Routing. Prowlarr's proxy setting points at jf-netnsproxy, the SOCKS5 proxy that
+#      already runs INSIDE the namespace for web sources. Its outbound connections are
+#      subject to the namespace's OUTPUT DROP policy, so with the tunnel down a search fails
+#      instead of leaving in the clear. FlareSolverr needs nothing of its own: Prowlarr hands
+#      its proxy setting to FlareSolverr with every request, so the browser goes the same way.
+#
+#   2. Filtering. A proxy setting is only a setting: anyone can switch it off in Prowlarr's
+#      UI, and the next search would quietly go direct. So a systemd drop-in gives
+#      prowlarr.service IPAddressDeny=any, allowing only this machine, private networks and
+#      the namespace link. Without the proxy, Prowlarr cannot reach a single public address.
+#      That covers FlareSolverr's page loads too: Prowlarr only calls it after receiving a
+#      Cloudflare page, and under the filter that page can only have come through the VPN.
+#
+#      FlareSolverr gets no filter of its own, because it could not start under one: on
+#      every start it deletes and re-downloads chromedriver from Google (its bundled
+#      undetected_chromedriver does this). That download carries no search. The gap this
+#      leaves is WebRTC: solving a Cloudflare challenge, the browser sends STUN over UDP
+#      straight out, which SOCKS5 cannot carry. Measured, documented in docs/security.md,
+#      and open in docs/dev/roadmap.md. (SocketBindDeny= would block it, but Ubuntu builds
+#      systemd without the BPF framework it needs, so there it is silently not enforced.)
+#
+# An operator's own proxy is theirs: it is left alone, and gets no filter. The opt-out
+# (--prowlarr-direct) is remembered in a file, because `jellyfreedom --update` runs this
+# script with no arguments.
+# ==========================================================================================
+PROWLARR_VPN_DROPIN="$UNIT_DIR/prowlarr.service.d/20-jellyfreedom-vpn.conf"
+PROWLARR_DIRECT_FILE="$CONF_DIR/prowlarr-direct"
+NETNS_ENV="${NETNS_ENV:-/run/vpntorrent/netns.env}"
+NETNS_PROXY_PORT=1080
+
+# prowlarr_vpn_dropin <namespace subnet> — the filter, exactly as it should be on disk.
+prowlarr_vpn_dropin(){
+  cat <<EOF
+# Written by the JellyFreedom installer, and rewritten by every run of it.
+# To let Prowlarr search from this machine's own address instead:
+#   sudo /opt/jellyfreedom/install.sh --prowlarr-direct
+#
+# Prowlarr reaches indexers through JellyFreedom's VPN proxy (Settings -> General -> Proxy).
+# This is what makes that fail closed: Prowlarr may talk to this machine, the LAN, Tailscale
+# and the VPN namespace, and to nothing else. If the tunnel is down, or the proxy setting is
+# switched off, searches fail instead of leaving from your own address.
+[Unit]
+Wants=jf-netnsproxy.service
+After=jf-netnsproxy.service
+
+[Service]
+IPAddressDeny=any
+IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 $1
+EOF
+}
+
+# prowlarr_proxy_state <host.json> <proxy host> — prints off, ours, or "other <host>:<port>".
+prowlarr_proxy_state(){
+  python3 - "$1" "$2" "$NETNS_PROXY_PORT" 2>/dev/null <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+if not d.get("proxyEnabled"):
+    print("off")
+elif (str(d.get("proxyType", "")).lower() == "socks5" and d.get("proxyHostname") == sys.argv[2]
+      and str(d.get("proxyPort")) == sys.argv[3]):
+    print("ours")
+else:
+    print("other %s:%s" % (d.get("proxyHostname"), d.get("proxyPort")))
+PYEOF
+}
+
+# prowlarr_proxy_put <api key> <dir holding host.json> <on|off> <proxy host> — change only
+# the proxy fields of Prowlarr's host config. The rest of the GET body goes back untouched.
+# Prowlarr returns the stored password HASH in it, and a PUT carrying that same hash leaves
+# the login exactly as it was (HostConfigController.IsMatchingPassword, UserService.Upsert).
+prowlarr_proxy_put(){
+  local key="$1" t="$2" mode="$3" host="$4" code
+  python3 - "$t/host.json" "$mode" "$host" "$NETNS_PROXY_PORT" > "$t/put.json" 2>/dev/null <<'PYEOF' || return 1
+import json, sys
+path, mode, host, port = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+d = json.load(open(path))
+if mode == "on":
+    d.update(proxyEnabled=True, proxyType="socks5", proxyHostname=host, proxyPort=port,
+             proxyUsername="", proxyPassword="", proxyBypassLocalAddresses=True,
+             # Private destinations skip the proxy, so Sonarr/Radarr and LAN indexers keep
+             # working. The filter is what makes that safe: a bypassed name that resolves
+             # to a public address is still refused.
+             proxyBypassFilter="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7,"
+                               "*.local,*.lan,*.home.arpa,*.internal,*.ts.net")
+else:
+    d.update(proxyEnabled=False)
+print(json.dumps(d))
+PYEOF
+  code="$(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 15 -X PUT -H "X-Api-Key: $key" \
+          -H 'Content-Type: application/json' --data-binary @"$t/put.json" "$PROWLARR_API/config/host" 2>/dev/null)"
+  case "$code" in 2??) return 0 ;; esac
+  return 1
+}
+
+# prowlarr_set_dropin <present|absent> <namespace subnet> — 0 if it changed anything.
+prowlarr_set_dropin(){
+  if [ "$1" = absent ]; then
+    [ -e "$PROWLARR_VPN_DROPIN" ] || return 1
+    rm -f "$PROWLARR_VPN_DROPIN"
+    rmdir "${PROWLARR_VPN_DROPIN%/*}" 2>/dev/null || true
+    return 0
+  fi
+  if [ -f "$PROWLARR_VPN_DROPIN" ] && [ "$(cat "$PROWLARR_VPN_DROPIN")" = "$(prowlarr_vpn_dropin "$2")" ]; then
+    return 1
+  fi
+  mkdir -p "${PROWLARR_VPN_DROPIN%/*}"
+  prowlarr_vpn_dropin "$2" > "$PROWLARR_VPN_DROPIN"
+  chmod 644 "$PROWLARR_VPN_DROPIN"
+  return 0
+}
+
+# prowlarr_filter_enforced — 0 if systemd enforces IPAddressDeny here, 1 if it does not, 2 if
+# that could not be told. On a kernel without cgroup-BPF support systemd logs a warning and
+# runs the unit UNFILTERED, so a unit file that says "deny" proves nothing. Two throwaway
+# units ask Prowlarr's /ping on localhost: one unfiltered (it must get through, or the test
+# means nothing) and one with a deny-all filter (it must not).
+prowlarr_filter_enforced(){
+  local u="systemd-run --quiet --wait --pipe --collect"
+  $u curl -4 -s -o /dev/null --max-time 3 http://127.0.0.1:9696/ping >/dev/null 2>&1 || return 2
+  $u -p IPAddressDeny=any curl -4 -s -o /dev/null --max-time 3 http://127.0.0.1:9696/ping >/dev/null 2>&1 && return 1
+  return 0
+}
+
+# prowlarr_record_route — apply --prowlarr-direct / --prowlarr-vpn to the remembered choice.
+prowlarr_record_route(){
+  case "$PROWLARR_ROUTE" in
+    direct) printf '%s\n' "Prowlarr searches from this machine's own address, not through the VPN." \
+                          "Set by: install.sh --prowlarr-direct" \
+                          "Undo with: sudo /opt/jellyfreedom/install.sh --prowlarr-vpn" > "$PROWLARR_DIRECT_FILE" ;;
+    vpn)    rm -f "$PROWLARR_DIRECT_FILE" ;;
+  esac
+}
+
+# prowlarr_route_via_vpn <api key>
+prowlarr_route_via_vpn(){
+  local key="$1" vip vsub t state changed=0
+  [ -n "$key" ] || return 0
+  vip="$(sed -n 's/^VETH_VPN_IP=//p' "$NETNS_ENV" 2>/dev/null | head -1)"
+  vsub="$(sed -n 's/^VETH_SUBNET=//p' "$NETNS_ENV" 2>/dev/null | head -1)"
+  vip="${vip:-10.42.0.2}"; vsub="${vsub:-10.42.0.0/30}"
+
+  if ! prowlarr_wait_up 60; then
+    warn "Prowlarr is not answering — could not route its searches through the VPN"
+    hint "retry with: sudo jellyfreedom repair"
+    mark prowlarr "searches not routed through the VPN"
+    return 0
+  fi
+  t="$(umask 077 && mktemp -d)" || return 0
+  if ! curl -4 -fsS --max-time 10 -H "X-Api-Key: $key" -o "$t/host.json" "$PROWLARR_API/config/host" 2>/dev/null \
+     || ! state="$(prowlarr_proxy_state "$t/host.json" "$vip")" || [ -z "$state" ]; then
+    rm -rf "$t"
+    warn "could not read Prowlarr's proxy setting — its searches are NOT routed through the VPN"
+    hint "retry with: sudo jellyfreedom repair"
+    mark prowlarr "searches not routed through the VPN"
+    return 0
+  fi
+
+  if [ -f "$PROWLARR_DIRECT_FILE" ]; then
+    # Opted out. Undo only what this installer set: a proxy of the operator's own stays.
+    if [ "$state" = ours ]; then
+      if prowlarr_proxy_put "$key" "$t" off "$vip"; then ok "switched off Prowlarr's VPN proxy"
+      else warn "could not switch off Prowlarr's VPN proxy — do it under Settings → General → Proxy"; fi
+    fi
+    prowlarr_set_dropin absent "$vsub" && changed=1
+    warn "Prowlarr searches from this machine's own address (opted out: ${PROWLARR_DIRECT_FILE#"$D"})"
+    hint "to route them through the VPN again:  sudo /opt/jellyfreedom/install.sh --prowlarr-vpn"
+    state=direct
+  else
+    case "$state" in
+      off)
+        if prowlarr_proxy_put "$key" "$t" on "$vip" \
+           && curl -4 -fsS --max-time 10 -H "X-Api-Key: $key" -o "$t/host.json" "$PROWLARR_API/config/host" 2>/dev/null \
+           && [ "$(prowlarr_proxy_state "$t/host.json" "$vip")" = ours ]; then
+          state=ours
+        else
+          warn "Prowlarr refused the VPN proxy setting — its searches are NOT routed through the VPN"
+          hint "retry with: sudo jellyfreedom repair"
+          mark prowlarr "searches not routed through the VPN"
+        fi
+        ;;
+      other\ *)
+        # Not ours to replace, and our filter would break a proxy on a public address.
+        warn "Prowlarr already uses a proxy of its own (${state#other }) — left alone"
+        hint "its searches go wherever that proxy sends them, not through JellyFreedom's VPN"
+        hint "to use the VPN instead: switch it off under Settings → General → Proxy, then run sudo jellyfreedom repair"
+        ;;
+    esac
+    # The filter only ever goes with our proxy. Without it, it would block every search.
+    if [ "$state" = ours ]; then prowlarr_set_dropin present "$vsub" && changed=1
+    else prowlarr_set_dropin absent "$vsub" && changed=1; fi
+  fi
+  rm -rf "$t"
+
+  if [ "$changed" = 1 ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl restart prowlarr.service >/dev/null 2>&1 || true
+    prowlarr_wait_up 60 || warn "Prowlarr did not answer within 60s of being restarted"
+  fi
+  [ "$state" = ours ] || return 0
+  prowlarr_filter_enforced
+  case $? in
+    0) ok "Prowlarr searches go through the VPN, and fail rather than leak while it is down" ;;
+    1) warn "Prowlarr's proxy points at the VPN, but this system does not enforce systemd's IPAddressDeny"
+       hint "searches use the VPN while that setting stays on; switched off, they would go direct"
+       mark prowlarr "VPN routing not enforced" ;;
+    *) warn "Prowlarr searches go through the VPN, but the filter that keeps them there could not be tested"
+       hint "check it with: sudo jellyfreedom doctor prowlarr" ;;
+  esac
+}
+
+if [ -z "$D" ]; then prowlarr_record_route; fi
 autowire
 
 

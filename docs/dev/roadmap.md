@@ -32,6 +32,34 @@ so.
 
 ---
 
+## FlareSolverr's WebRTC reaches past the tunnel
+
+Prowlarr's searches go through the VPN and fail closed ([D25](decisions.md#d25--prowlarr-searches-through-the-namespace-proxy-confined-by-a-systemd-filter)),
+and so do the pages FlareSolverr loads for it. But while it solves a Cloudflare challenge,
+the browser also sends WebRTC STUN over UDP, directly to Cloudflare and Google. SOCKS5 carries
+no UDP, so those packets leave from the home connection, and a STUN reply hands the page the
+home address. Measured with a packet capture in a VM.
+
+Not fixed by: `SocketBindDeny=` (Ubuntu's systemd lacks `BPF_FRAMEWORK`, so it is silently
+ignored), or Chromium's `WebRtcIPHandlingPolicy` (loaded, and ignored for this traffic).
+
+Options, roughly in order of preference:
+
+- **FlareSolverr inside the namespace,** like TorrServer. It closes every channel at once,
+  DNS included. The cost is start-up: FlareSolverr re-downloads chromedriver on every
+  start, so with the tunnel down it cannot start at all, and on a fresh install the
+  installer's browser probe would have to run before the move or it would walk its fallback
+  chain to root for no reason. It also moves to the veth address, which means rewriting
+  Prowlarr's FlareSolverr proxy on existing installs, and it needs a restart policy that
+  survives a long outage.
+- **A host firewall rule for FlareSolverr's UDP.** systemd ≥ 254's `NFTSet=` can keep an
+  nftables set of the unit's cgroup current across restarts, and one rule then drops UDP to
+  public addresses. Ubuntu 22.04 ships systemd 249, and nftables coexists poorly with UFW
+  and firewalld.
+- **Supplying chromedriver ourselves** so FlareSolverr never downloads it, which would let
+  `IPAddressDeny=` confine it like Prowlarr. Upstream only skips the download inside its own
+  container (`/app/chromedriver`), so this means version-matching and patching the driver.
+
 ## Streaming throughput on a cold start
 
 Independent of release selection: even a release with connectable peers ramps slowly on first

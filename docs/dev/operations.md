@@ -14,10 +14,10 @@ Everything here is native — systemd units and binaries, no containers.
 |---|---|---|---|
 | Orchestrator | `jellyfreedom` | 1990, all interfaces | `jellyfreedom` |
 | Jellyfin | `jellyfin` | 8096, all interfaces | `jellyfin` |
-| Prowlarr | `prowlarr` | 9696, all interfaces, login required | `prowlarr` |
+| Prowlarr | `prowlarr` | 9696, all interfaces, login required; answers private addresses only | `prowlarr` |
 | FlareSolverr | `flaresolverr` | 8191, localhost | `flaresolverr` |
 | TorrServer | `torrserver-netns` | 8090, **inside the `vpntorrent` namespace** | `torrserver` |
-| VPN proxy (web sources) | `jf-netnsproxy` | 1080, **inside the `vpntorrent` namespace** | `jellyfreedom` |
+| VPN proxy (Prowlarr, web sources) | `jf-netnsproxy` | 1080, **inside the `vpntorrent` namespace** | `jellyfreedom` |
 | VPN namespace setup | `vpntorrent-netns` (oneshot) | — | root |
 | Port-forward keeper | `vpntorrent-portforward` | — | root |
 | Watchdog | `vpntorrent-watchdog.timer` (60s) | — | root |
@@ -28,6 +28,15 @@ every consumer in `/run/vpntorrent/netns.env`, so nothing re-derives or hardcode
 change the subnet, change `torrserver.base_url` to match.
 
 Unit dependencies worth knowing:
+
+- `prowlarr` has a drop-in, `prowlarr.service.d/20-jellyfreedom-vpn.conf`, written by the
+  installer: `IPAddressDeny=any` with an allow-list of localhost, link-local, private and
+  CGNAT ranges, IPv6 unique-local and the veth subnet, plus `Wants=`/`After=jf-netnsproxy`.
+  It goes with Prowlarr's proxy setting (SOCKS5 to the namespace's veth address, port 1080)
+  and never without it, because alone it would block every search. The installer removes
+  it when the operator has a proxy of their own or has opted out
+  (`/etc/jellyfreedom/prowlarr-direct`), and tests that systemd enforces it with two
+  throwaway `systemd-run` units. See [D25](decisions.md#d25--prowlarr-searches-through-the-namespace-proxy-confined-by-a-systemd-filter).
 
 - `torrserver-netns` and `jf-netnsproxy` both have **`BindsTo=vpntorrent-netns`**. Without it,
   restarting the namespace deletes and recreates it while those processes keep a handle on
