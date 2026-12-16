@@ -429,3 +429,76 @@ at. An operator who changes it in Prowlarr leaves the file stale, and the docs s
 **What would change my mind:** a Prowlarr release that stops accepting the change over its
 API. The fallback (localhost plus an SSH tunnel) still works then, and the installer says
 which path it took.
+
+## D25 — Prowlarr searches through the namespace proxy, confined by a systemd filter
+
+**Decision:** The installer points Prowlarr's proxy setting at `jf-netnsproxy` (SOCKS5, inside
+the `vpntorrent` namespace) and gives `prowlarr.service` a drop-in with `IPAddressDeny=any`,
+allowing only localhost, link-local, private and CGNAT ranges, IPv6 unique-local, and the
+namespace link. FlareSolverr gets no setting and no filter of its own. An operator's own
+proxy is left alone and gets no filter; `--prowlarr-direct` opts out and is remembered in
+`/etc/jellyfreedom/prowlarr-direct`.
+
+**Why:** At first only torrent traffic was tunnelled, and indexers saw the user's real
+address with every search term. That was described as a scoping choice, not a principle; it
+became a real cost when a user dropped the router-level VPN that had been covering it, and
+some ISPs block indexer sites outright. Two layers, the same shape as the namespace's own
+kill switch:
+
+- The proxy is the routing. Its outbound connections are subject to the namespace's
+  `OUTPUT DROP`, so a dead tunnel fails a search instead of leaking it, with no second kill
+  switch to keep in sync ([D21](#d21--a-socks-proxy-inside-the-namespace-not-a-privileged-orchestrator)).
+  Prowlarr's SOCKS5 client sends hostnames, so the indexer's DNS lookup is tunnelled too.
+- The filter is what makes it fail closed. A proxy setting can be switched off in the UI and
+  the next search would go direct. With the filter, Prowlarr cannot reach any public address
+  except through the proxy. It is systemd's cgroup-BPF filter, so it follows the unit across
+  restarts and cannot be flushed by a firewall reload, unlike host `iptables` rules.
+
+FlareSolverr's page loads are covered without either. Prowlarr hands FlareSolverr its own
+proxy setting with each request (`FlareSolverr.cs`, `GenerateFlareSolverrRequest`), and it
+only calls FlareSolverr after receiving a Cloudflare page, which under the filter can only
+have come through the proxy. A packet capture of a challenge being solved showed no TCP and
+no DNS for the indexer outside the tunnel.
+
+It also showed what is **not** covered: the browser's WebRTC STUN traffic, UDP to Cloudflare
+and Google, which a SOCKS5 proxy cannot carry. STUN reveals the home address to the page.
+Two cheap fixes were tried and measured, and neither works:
+
+- `SocketBindDeny=ipv4:udp ipv6:udp` on `flaresolverr.service`. Ubuntu builds systemd
+  without `BPF_FRAMEWORK`, so the setting is accepted and silently not enforced.
+- The Chromium policy `WebRtcIPHandlingPolicy=disable_non_proxied_udp` in
+  `/etc/chromium/policies/managed/`. The bundled Chromium reads that directory (a
+  `URLBlocklist` there took effect), but the STUN packets went out regardless.
+
+The real fix is network-level: FlareSolverr in the namespace, or a host firewall rule for
+its UDP. Both are listed in the roadmap with their costs. This decision ships without either,
+because it closes the larger leak (every search term, from every indexer) now.
+
+Alternatives considered and rejected:
+
+- **Prowlarr inside the namespace,** as TorrServer is. A real network-level kill switch, but
+  the UI would need a forwarder from the host, and Prowlarr would lose Sonarr/Radarr and any
+  indexer on the LAN. More moving parts for the same guarantee.
+- **A filter on FlareSolverr too.** It cannot start under one: its bundled
+  undetected_chromedriver deletes and re-downloads chromedriver from Google on every start.
+- **FlareSolverr inside the namespace.** On a fresh install no tunnel is up, so the
+  installer's FlareSolverr probe would fail and walk its browser fallback chain, ending in
+  root, for a reason that has nothing to do with the browser.
+- **Host `iptables` owner-match rules.** Egress-only, which is nicer for the UI, but they
+  need persistence, collide with UFW and firewalld, fail open on a flush, and cannot match a
+  FlareSolverr running as root.
+
+**Consequence:** with no tunnel up, Prowlarr cannot test or search any indexer, so first-run
+activates the VPN before adding indexers. The filter works in both directions, so Prowlarr's
+UI answers only private addresses. LAN apps must be given by IP address or by a `.lan`,
+`.local`, `.home.arpa`, `.internal` or `.ts.net` name, because any other name goes to the
+proxy, which only dials the public internet. The FlareSolverr indexer proxy is created with
+`forceSave`, because Prowlarr's test of it fetches through the tunnel. On a kernel where
+systemd cannot enforce `IPAddressDeny`, the installer says so and does not claim
+fail-closed.
+
+**What would change my mind:** a Prowlarr release that stops passing its proxy to
+FlareSolverr, which would leave Cloudflare-protected indexers solving from the home address.
+The filter alone would not catch that, because FlareSolverr is unfiltered. That, or the
+WebRTC gap above proving bigger than it looks, would justify moving FlareSolverr into the
+namespace despite the start-up problem.

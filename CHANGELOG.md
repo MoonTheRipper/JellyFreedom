@@ -9,6 +9,30 @@ Entries for 0.1.0 – 0.2.1 are backfilled from the published GitHub release not
 
 ## [Unreleased]
 
+### Changed
+- **Indexer searches now go through the VPN, and fail rather than leak.** Until now only
+  torrent traffic was tunnelled: Prowlarr, and FlareSolverr fetching pages for it, reached
+  your indexers from your own address, with every search term. The installer now points
+  Prowlarr's proxy setting at JellyFreedom's VPN proxy, and FlareSolverr picks that proxy up
+  from Prowlarr with each request. A systemd filter on Prowlarr stops it reaching the
+  internet any other way. If the VPN is down, or the proxy is switched off in Prowlarr, a
+  search fails instead of going out over your own connection. Existing installs get this on
+  `jellyfreedom --update`. A proxy you set in Prowlarr yourself is left alone. To keep
+  searching from your own address (some private trackers ban VPN addresses), run
+  `sudo /opt/jellyfreedom/install.sh --prowlarr-direct`. See
+  [security.md](docs/security.md#indexer-searches-are-tunnelled-and-fail-closed).
+- **Known gap:** while FlareSolverr solves a Cloudflare challenge, its browser sends WebRTC
+  traffic straight out, which can show Cloudflare your real address. The page and your
+  search still go through the VPN. Indexers that are not behind Cloudflare are not affected.
+  See [security.md](docs/security.md#indexer-searches-are-tunnelled-and-fail-closed).
+- **Activate the VPN before adding indexers.** Prowlarr's test of an indexer needs the tunnel
+  now, so first-run moves the VPN step ahead of it.
+- **Prowlarr answers private addresses only**: this machine, the LAN, Tailscale. Open it by the
+  server's LAN IP address.
+- `jellyfreedom doctor prowlarr` reports the proxy setting, whether the filter is enforced,
+  and the address a search actually leaves from.
+- `jf-netnsproxy` now runs on every install, not only when web sources are installed.
+
 ## [0.9.0] - 2026-12-15
 
 ### Fixed

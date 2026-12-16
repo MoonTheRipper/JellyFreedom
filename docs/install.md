@@ -63,9 +63,9 @@ The release ships no keys, no indexers and no VPN configuration. Before it can f
 anything you need:
 
 1. **A WireGuard `.conf` from some VPN provider**, or a self-hosted endpoint. Any provider
-   works — nothing here is Proton-specific. **Pick a server the provider flags as P2P.** On a
-   non-P2P server torrents connect to seeders and then transfer nothing at all, which looks
-   exactly like a broken install.
+   works — nothing here is Proton-specific. Torrents and indexer searches both go through it.
+   **Pick a server the provider flags as P2P.** On a non-P2P server torrents connect to
+   seeders and then transfer nothing at all, which looks exactly like a broken install.
 2. **A TMDB API key** (free, from themoviedb.org). Without it there is no search, no posters
    and no metadata.
 3. **At least one indexer to add to Prowlarr.** JellyFreedom ships none, and a Prowlarr with
@@ -210,6 +210,26 @@ for every address, and saves it root-only to `/etc/jellyfreedom/prowlarr-login`.
 already set is left alone, and only made required for every address. If Prowlarr refuses the
 change, the installer binds it to `127.0.0.1` instead and says how to reach it over SSH.
 
+**11. Prowlarr's searches go through the VPN, and fail closed.** The installer sets Prowlarr's
+proxy (Settings → General → Proxy) to JellyFreedom's VPN proxy, SOCKS5 at `10.42.0.2:1080`, so
+your indexers see the VPN's address rather than yours. FlareSolverr goes the same way, because
+Prowlarr hands it that proxy with every request. A systemd drop-in,
+`/etc/systemd/system/prowlarr.service.d/20-jellyfreedom-vpn.conf`, then stops Prowlarr reaching
+any public address except through the proxy. If the VPN is down, or someone switches the proxy
+off, searches fail; they never fall back to your own connection. The installer also checks that
+systemd really enforces that filter, rather than trusting the file.
+
+Two consequences:
+
+- **Activate a VPN config before adding indexers.** Until a tunnel is up, Prowlarr's test of a
+  new indexer fails. That is the fail-closed behaviour, not a fault.
+- **Prowlarr only answers private addresses**: this machine, your LAN, Tailscale. Open it by
+  the server's LAN IP address.
+
+A proxy you have set in Prowlarr yourself is left alone, and gets no filter. To have Prowlarr
+search from your own address instead (some private trackers ban VPN addresses), see
+[Useful flags](#useful-flags). The details are in [security.md](security.md#indexer-searches-are-tunnelled-and-fail-closed).
+
 ### What it deliberately does not do
 
 - It does not add any indexer to Prowlarr.
@@ -227,8 +247,14 @@ sudo ./install.sh --only flaresolverr     # install just one component
 sudo ./install.sh --repair flaresolverr   # force-reinstall one component
 sudo ./install.sh --repair all            # force-reinstall everything
 sudo ./install.sh --skip-preflight        # skip the environment checks
+sudo ./install.sh --prowlarr-direct       # Prowlarr searches from your own address, not the VPN
+sudo ./install.sh --prowlarr-vpn          # undo that: back through the VPN (the default)
 ```
 Valid component names: `torrserver`, `flaresolverr`, `jellyfin`, `prowlarr`.
+
+The Prowlarr choice is remembered in `/etc/jellyfreedom/prowlarr-direct`, so
+`jellyfreedom --update` keeps it. On an installed system the script is at
+`/opt/jellyfreedom/install.sh`.
 
 ---
 
@@ -318,6 +344,10 @@ sudo jellyfreedom uninstall --purge   # --all, plus the database, config and VPN
 ```
 
 `--purge` asks you to type `PURGE` before it deletes anything (`--yes` skips the prompt).
+
+Without `--all`, Prowlarr stays installed, so the uninstaller hands it back to your own
+connection: it switches off the VPN proxy the installer set (a proxy of your own is left alone)
+and removes the filter.
 
 Jellyfin is never removed automatically — `sudo apt-get remove jellyfin` if you want it gone.
 Your `.strm` library folders under `/srv/jellyfreedom` are never deleted. Without `--purge`

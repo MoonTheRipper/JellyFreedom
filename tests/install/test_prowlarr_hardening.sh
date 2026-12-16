@@ -190,7 +190,7 @@ run_reg() {
       done
       case "$url" in
         */tag)          if [ -n "$data" ]; then cat "$R/tagpost.json"; else cat "$R/tags.json"; fi ;;
-        */indexerproxy) if [ -n "$data" ]; then printf '%s' "$data" > "$R/proxy.json"; printf '{\n  "id": 1\n}'; else cat "$R/proxies.json"; fi ;;
+        */indexerproxy*) if [ -n "$data" ]; then printf '%s' "$data" > "$R/proxy.json"; printf '{\n  "id": 1\n}'; else cat "$R/proxies.json"; fi ;;
         *) return 7 ;;
       esac
     }

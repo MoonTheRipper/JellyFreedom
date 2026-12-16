@@ -8,25 +8,90 @@ formal threat model, see [SECURITY.md](../SECURITY.md) in the repository root.
 
 ## 1. What goes through the VPN — and what does not
 
-This is the part people get wrong. **Only torrent traffic is tunnelled.** Everything else
-leaves over your normal connection.
+This is the part people get wrong. **Torrent traffic, indexer searches and pasted links are
+tunnelled. Metadata lookups are not,** and neither is Jellyfin's traffic to your devices.
 
 | Traffic | Path | Through the VPN? |
 |---|---|---|
 | TorrServer ↔ the torrent swarm (trackers, DHT, peers) | inside the `vpntorrent` namespace → `wg0-vpntorrent` | **Yes**, with a fail-closed kill switch |
 | DNS lookups made by TorrServer | resolvers reached **through** the tunnel | **Yes** |
-| **Indexer searches** (Prowlarr, FlareSolverr) | host network | **No — your real IP** |
+| **Indexer searches** — Prowlarr, and the pages FlareSolverr fetches for it | Prowlarr's proxy setting → `jf-netnsproxy` inside the namespace → `wg0-vpntorrent` | **Yes**, fails closed (see below) |
 | **Metadata lookups** (TMDB posters, episode data, from both the orchestrator and Jellyfin) | host network | **No — your real IP** |
 | **Web sources** — extracting a pasted link, and streaming it | orchestrator → `jf-netnsproxy` inside the namespace → `wg0-vpntorrent` | **Yes**, with the same kill switch |
 | Jellyfin ↔ your Apple TV, phone, browser | your LAN | **No**, deliberately — tunnelling it would only add latency |
 | Orchestrator ↔ TorrServer | the `10.42.0.0/30` link between host and namespace | Never leaves the machine |
 
-**What that means in plain terms:** the swarm sees your VPN's address, never yours. But your
-indexers see your real address along with your search terms, and TMDB sees which titles you
-looked up. If that matters to you, route Prowlarr through a namespace of its own using the
-same pattern — nothing in the design prevents it, it is simply not done for you.
+**What that means in plain terms:** the swarm and your indexers see your VPN's address, never
+yours. TMDB sees which titles you looked up, from your real address. No torrent hashes or
+magnet links are ever sent to TMDB.
 
-No torrent hashes or magnet links are ever sent to TMDB.
+### Indexer searches are tunnelled, and fail closed
+
+Prowlarr stays in the host network, because it serves its UI to your LAN and talks to
+Sonarr or Radarr there. Its traffic to indexers goes through the tunnel by two mechanisms:
+
+1. **Routing.** The installer sets Prowlarr's proxy (**Settings → General → Proxy**) to
+   SOCKS5 at `10.42.0.2:1080`. That is `jf-netnsproxy`, the same proxy pasted links use, and
+   it runs inside the namespace, so its connections are subject to the kill switch. Prowlarr
+   sends the indexer's *hostname* to the proxy, so the DNS lookup happens inside the tunnel
+   too. FlareSolverr needs no setting of its own: Prowlarr hands it that proxy with every
+   request, and its browser loads the page through the same tunnel.
+2. **Filtering.** A proxy is only a setting, and anyone can switch it off in Prowlarr's UI.
+   So the installer also gives `prowlarr.service` a systemd filter (`IPAddressDeny=any`) that
+   allows only this machine, private networks (`10.0.0.0/8`, `172.16.0.0/12`,
+   `192.168.0.0/16`), Tailscale (`100.64.0.0/10`), and IPv6 unique-local and link-local
+   addresses. Without the proxy, Prowlarr cannot reach a single public address. The
+   installer checks that systemd really enforces the filter rather than trusting the file.
+
+So a dead tunnel, a stopped `jf-netnsproxy` and a switched-off proxy setting all end the same
+way: the search fails. None of them falls back to your own connection.
+
+What it means day to day:
+
+- **Activate a VPN config before adding indexers.** With no tunnel, Prowlarr's test of a new
+  indexer fails.
+- **Prowlarr answers private addresses only.** The filter works in both directions, so a
+  client on a public address, or on a public IPv6 address, gets no answer. Open Prowlarr by
+  the server's LAN IP address.
+- **Sonarr, Radarr and LAN indexers are reached directly**, not through the proxy, as long as
+  Prowlarr is given them by IP address or by a `.lan`, `.local`, `.home.arpa`, `.internal` or
+  `.ts.net` name. Any other name goes to the proxy, which only dials the public internet.
+
+What stays outside the tunnel:
+
+- **WebRTC from FlareSolverr's browser. This one matters.** While it solves a Cloudflare
+  challenge, the browser sends STUN packets over UDP straight to Cloudflare and Google. The
+  proxy cannot carry them, because SOCKS5 carries TCP only. A STUN reply tells the page your
+  real address, so Cloudflare can see it alongside the VPN address the page was loaded from.
+  The page itself and your search still go through the tunnel; this was measured with a
+  packet capture. Indexers that are not behind Cloudflare never involve FlareSolverr, and
+  neither does a Cloudflare site that serves its page without a challenge. Closing this is
+  open work ([roadmap](dev/roadmap.md)).
+- **FlareSolverr's own start-up.** Each time it starts, FlareSolverr downloads its browser
+  driver from Google over your normal connection. No search is involved. That download is
+  also why FlareSolverr cannot have a filter of its own: it would never start. Its page
+  loads are still tunnelled, because Prowlarr only calls FlareSolverr after receiving a
+  Cloudflare page, and under Prowlarr's filter that page can only have arrived through the
+  VPN.
+- **The installer's own FlareSolverr check** fetches `https://example.com` directly.
+- **A switched-off proxy setting** stops the search, but not quite silently. Prowlarr asks
+  your normal DNS resolver for the indexer's address before the filter refuses the
+  connection, so the indexer's *domain name* reaches your DNS provider. Your search terms do
+  not. The search then hangs until Prowlarr's 100-second timeout, because the filter drops
+  packets rather than refusing them.
+
+**If you would rather Prowlarr searched from your own address** (some private trackers ban VPN
+addresses), opt out. The choice survives updates:
+
+```bash
+sudo /opt/jellyfreedom/install.sh --prowlarr-direct   # proxy off, filter removed
+sudo /opt/jellyfreedom/install.sh --prowlarr-vpn      # back through the VPN
+```
+
+A proxy you configured in Prowlarr yourself is never replaced, and gets no filter.
+
+Check all of it with `sudo jellyfreedom doctor prowlarr`. It reports the proxy setting, whether
+the filter is enforced, and the address a search actually leaves from.
 
 ### Web sources are tunnelled, and cannot be un-tunnelled by accident
 
@@ -197,7 +262,8 @@ unauthenticated. For remote access, use a private overlay network — Tailscale,
 ZeroTier — or an authenticating reverse proxy you control.
 
 **Reasonable on a trusted LAN:** port 1990 (media UI and dashboard), port 8096 (Jellyfin), and
-port 9696 (Prowlarr) once it has a login. Stock Prowlarr has none, and then any host on the
+port 9696 (Prowlarr) once it has a login. (Prowlarr answers private addresses only, because of
+the filter that keeps its searches in the tunnel.) Stock Prowlarr has none, and then any host on the
 network can read its API key from `/initialize.json` — and with it every indexer's
 credentials. So the installer gives a login-less Prowlarr a login, requires it for every
 address, and saves it root-only to `/etc/jellyfreedom/prowlarr-login`. If that fails, it binds
