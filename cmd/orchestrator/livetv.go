@@ -18,9 +18,11 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"jellyfreedom/internal/config"
+	"jellyfreedom/internal/jellyfin"
 	"jellyfreedom/internal/livetv"
 	"jellyfreedom/internal/netnsproxy"
 	"jellyfreedom/internal/store"
@@ -45,12 +47,21 @@ const (
 type liveTV struct {
 	db   *store.Store
 	cfg  *config.Config
+	jf   *jellyfin.Client
 	http *http.Client
+
+	previewMu sync.Mutex
+	previews  map[string]*liveTVPreview
+
+	syncMu sync.Mutex
+	sync   liveTVSync
+	// again asks a sync that is already running for one more pass.
+	again bool
 }
 
-func newLiveTV(db *store.Store, cfg *config.Config) *liveTV {
+func newLiveTV(db *store.Store, cfg *config.Config, jf *jellyfin.Client) *liveTV {
 	dialer := netnsproxy.Dialer{Addr: cfg.WebSourcesProxyAddr(), Timeout: 20 * time.Second}
-	return &liveTV{db: db, cfg: cfg, http: &http.Client{
+	return &liveTV{db: db, cfg: cfg, jf: jf, previews: map[string]*liveTVPreview{}, http: &http.Client{
 		// No overall timeout: a raw stream is one response that lasts as long as someone
 		// watches. Proxy is nil so HTTP_PROXY in the environment cannot reroute it.
 		Transport: &http.Transport{
@@ -344,7 +355,7 @@ func registerLiveTVRelay(mux *http.ServeMux, l *liveTV) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		chans, err := l.db.ListLiveTVChannels()
+		chans, err := l.published()
 		if err != nil {
 			httpFail(w, r, http.StatusInternalServerError, "could not read the channels", err)
 			return

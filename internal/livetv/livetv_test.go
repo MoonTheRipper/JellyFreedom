@@ -9,7 +9,7 @@ import (
 
 func TestParseReadsChannels(t *testing.T) {
 	in := "\xef\xbb\xbf#EXTM3U x-tvg-url=\"http://epg.example/g.xml\"\r\n" +
-		"#EXTINF:-1 tvg-id=\"n.uk\" tvg-logo=\"https://img.example/a,b.png\" group-title=\"News\",News, World\r\n" +
+		"#EXTINF:-1 tvg-id=\"n.uk\" tvg-logo=\"https://img.example/a,b.png\" group-title=\"News\",News, World (1080p)\r\n" +
 		"#EXTVLCOPT:http-user-agent=Special/1.0\r\n#EXTVLCOPT:http-referrer=https://ref.example/\r\n" +
 		"http://a.example/live.m3u8\r\n" +
 		"#EXTINF:-1,Relative\n#EXTGRP:Kids\nsub/k.m3u8\n" +

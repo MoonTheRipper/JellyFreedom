@@ -324,7 +324,38 @@ If a link that used to work stops extracting, the fix is nearly always a newer e
 
 ---
 
-## 11. A final check
+## 11. Optional: add live TV channels
+
+Dashboard → **Live TV**. Paste the address of an IPTV playlist (an `.m3u` file) and press
+**Read playlist**.
+
+1. JellyFreedom lists the channels and tests them. One that does not work is dropped from your
+   selection. A short playlist starts with everything kept; a long one starts empty, so search
+   for what you want.
+2. **Watch** previews a channel on the page. **✕** removes it.
+3. Pick a **genre** and a **rating**. Both apply to the whole playlist, and you can change the
+   rating of a single channel.
+4. **Save**. The channels appear in Jellyfin under **Live TV** within a minute or so.
+
+Jellyfin shows one flat list with no folders, so the channel number does the grouping: news
+starts at 101, kids at 201, documentaries at 301, music at 401, comedy at 501, movies at 601,
+sports at 701, general at 801 and adult at 901.
+
+**Ratings only protect an account that has a limit.** Set it in Jellyfin → Dashboard → Users →
+(the user) → Parental Control. Adult channels are always rated XXX, and JellyFreedom keeps them
+out of Jellyfin until every account with a limit also blocks *unrated* channels. The Live TV
+page tells you when that is needed and can change it for you. An account with no limit sees
+every channel, so give anyone who should not see adult channels their own limited account.
+
+A rating belongs to the channel, not to what is on it at the moment. A channel that shows
+cartoons by day and films at night has one rating, so choose it for the strongest thing it shows.
+
+Do **not** also add the playlist to Jellyfin yourself. Jellyfin would then fetch it directly,
+from your home address.
+
+---
+
+## 12. A final check
 
 ```bash
 sudo jellyfreedom doctor

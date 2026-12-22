@@ -49,6 +49,10 @@ works out what the video is, shows you the title and thumbnail, and adds it to J
 and it looks the link up again every time you press play, so it keeps working when the site
 changes its addresses. Both the lookup and the stream go through your VPN.
 
+**Watch live TV.** Paste an IPTV playlist, preview the channels, remove the ones you do not
+want, and the rest appear in Jellyfin under Live TV, each with a rating Jellyfin's parental
+controls respect. Every channel is fetched through your VPN.
+
 **A dashboard for the whole stack** — health, VPN, logs, users and settings, plus a setup
 page where every row links to the thing that fixes it.
 

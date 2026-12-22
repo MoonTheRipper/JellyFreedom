@@ -429,3 +429,32 @@ at. An operator who changes it in Prowlarr leaves the file stale, and the docs s
 **What would change my mind:** a Prowlarr release that stops accepting the change over its
 API. The fallback (localhost plus an SSH tunnel) still works then, and the installer says
 which path it took.
+
+## D25 — Live TV is relayed by the orchestrator, and Jellyfin is only ever given our addresses
+
+**Decision:** IPTV channels are served by the orchestrator. Jellyfin gets one M3U tuner,
+`/livetv/playlist.m3u`, whose channels are our URLs. Playlists, manifests, segments, keys and
+logos are fetched through `jf-netnsproxy`. Ratings are written onto the channel items through
+Jellyfin's API after it has imported them.
+
+**Why:** Jellyfin opens a channel from the host and has no proxy setting for tuners, so a
+playlist added to it directly shows the station the home address. Alternatives considered:
+
+- **A separate relay (Threadfin) inside the namespace.** One more third-party binary to install,
+  update and secure on three architectures, for something the web-source path already did.
+- **Jellyfin itself inside the namespace.** It would lose the LAN, which is its whole job.
+- **Rewriting only the channel URL.** An HLS manifest names further addresses, and the player
+  follows them. The rewrite has to cover all of them, so it allow-lists: a tag that still names
+  an address afterwards is dropped, and an address that is not HTTP is an error.
+
+**Why ratings go through the API:** Jellyfin's M3U reader ignores `group-title` and has no
+rating attribute. Written onto the item, a rating survives a guide refresh, because the refresh
+only overwrites tags the tuner supplies. Checked against 12.4, along with what a limited account
+can list and open.
+
+**Consequence:** a channel is unrated from the moment Jellyfin imports it until the API call
+lands, and Jellyfin shows unrated channels to limited accounts by default. Adult channels are
+therefore left out of the tuner until every limited account blocks unrated channels, and "could
+not check" counts as "not safe". The operator approves that change; it is their policy to edit.
+
+**What would change my mind:** Jellyfin gaining a tuner proxy setting and a rating attribute.

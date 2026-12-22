@@ -200,7 +200,7 @@ func main() {
 	// would instead mean a nil check at each of five call sites, and the one that got
 	// forgotten would panic inside a playback handler.
 	webPlay := newWebPlayer(db, cfg)
-	liveTV := newLiveTV(db, cfg)
+	liveTV := newLiveTV(db, cfg, jfClient)
 	if err := webPlay.enabled(); err != nil {
 		slog.Info("web sources are unavailable", "reason", err)
 	} else {
@@ -2718,6 +2718,8 @@ func main() {
 	registerProviderIngest(mux, db, cfg, jfClient)
 	registerWebSourceAPI(mux, webPlay, db, cfg, jfClient)
 	registerLiveTVRelay(mux, liveTV)
+	registerLiveTVAPI(mux, liveTV)
+	go liveTV.run()
 
 	// Jellyfin webhook — public (called by Jellyfin server, no session)
 	// ------------------------------------------------------------------ //

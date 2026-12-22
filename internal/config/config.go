@@ -21,6 +21,7 @@ type Config struct {
 	Picker     PickerConfig     `yaml:"picker"`
 	VPN        VPNConfig        `yaml:"vpn"`
 	WebSources WebSourcesConfig `yaml:"web_sources"`
+	LiveTV     LiveTVConfig     `yaml:"live_tv"`
 
 	// Legacy flat library config — auto-migrated to Libraries during Load.
 	LegacyLibrary legacyLibraryConfig `yaml:"library"`
@@ -58,6 +59,21 @@ type WebSourcesConfig struct {
 	// puts the user's home address on a request to it. An empty value disables the
 	// feature; it does not enable a direct one.
 	ProxyAddr string `yaml:"proxy_addr"`
+}
+
+// LiveTVConfig bounds the Live TV feature.
+type LiveTVConfig struct {
+	// MaxChannels caps the channels kept across every playlist. Jellyfin shows them as one
+	// flat list, so past a few dozen it stops being usable. 0 means the default.
+	MaxChannels int `yaml:"max_channels"`
+}
+
+// LiveTVMaxChannels returns the channel cap, defaulting to 60.
+func (c *Config) LiveTVMaxChannels() int {
+	if c.LiveTV.MaxChannels > 0 {
+		return c.LiveTV.MaxChannels
+	}
+	return 60
 }
 
 // WebSourcesProxyAddr returns the configured proxy address, defaulting to the SOCKS port

@@ -53,6 +53,10 @@ type Playlist struct {
 // ErrNotPlaylist means the document is not an M3U playlist, which is usually an HTML page.
 var ErrNotPlaylist = errors.New("that address did not return an M3U playlist")
 
+// resolutionRe matches the "(1080p)" public lists append to names. It is noise in a guide, and
+// it changes when a station changes encoder, which would look like a different channel.
+var resolutionRe = regexp.MustCompile(`\s*\(\d{3,4}[pi]\)`)
+
 var attrRe = regexp.MustCompile(`([A-Za-z0-9_-]+)="([^"]*)"`)
 
 // ValidateURL accepts an absolute http or https URL and returns it normalised.
@@ -174,7 +178,7 @@ func parseExtinf(line string) Entry {
 			break
 		}
 	}
-	e := Entry{Name: clean(name)}
+	e := Entry{Name: clean(resolutionRe.ReplaceAllString(name, ""))}
 	for _, m := range attrRe.FindAllStringSubmatch(attrs, -1) {
 		switch strings.ToLower(m[1]) {
 		case "tvg-id":

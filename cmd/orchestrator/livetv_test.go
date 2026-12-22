@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"jellyfreedom/internal/config"
+	"jellyfreedom/internal/jellyfin"
 	"jellyfreedom/internal/store"
 )
 
@@ -37,9 +38,10 @@ func liveTVFixture(t *testing.T, upstreamURL string) (*liveTV, http.Handler, *st
 	if err != nil || len(chans) != 1 {
 		t.Fatalf("channels: %v %v", chans, err)
 	}
-	l := newLiveTV(db, cfg)
+	l := newLiveTV(db, cfg, jellyfin.New("", ""))
 	mux := http.NewServeMux()
 	registerLiveTVRelay(mux, l)
+	registerLiveTVAPI(mux, l)
 	return l, securityHeaders(mux), chans[0]
 }
 
@@ -174,5 +176,45 @@ func TestLiveTVRefusesPagesAndCatchesHiddenManifests(t *testing.T) {
 	}
 	if err := l.probe(context.Background(), upstream{URL: up.URL + "/blocked.m3u8"}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("probe trusted a manifest whose video is refused: %v", err)
+	}
+}
+
+func TestLiveTVAPINeedsAnAdmin(t *testing.T) {
+	_, h, c := liveTVFixture(t, "http://127.0.0.1:1/a.m3u8")
+	for _, r := range [][2]string{{"GET", "/api/livetv"}, {"POST", "/api/livetv/preview"}, {"POST", "/api/livetv/check"},
+		{"POST", "/api/livetv/sources"}, {"DELETE", "/api/livetv/sources/1"}, {"DELETE", "/api/livetv/channels/" + c.ID},
+		{"POST", "/api/livetv/channels/" + c.ID + "/rating"}, {"POST", "/api/livetv/sync"}, {"POST", "/api/livetv/protect"}} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(r[0], r[1], strings.NewReader("{}")))
+		if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden && rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s %s without a login: %d", r[0], r[1], rec.Code)
+		}
+	}
+}
+
+// Adult channels stay out of the tuner until a sync has confirmed that no limited account
+// can see an unrated one. "Never checked" has to count as unsafe.
+func TestLiveTVHoldsAdultChannelsUntilConfirmedSafe(t *testing.T) {
+	l, h, _ := liveTVFixture(t, "http://127.0.0.1:1/a.m3u8")
+	if _, err := l.db.SaveLiveTVSource(store.LiveTVSource{URL: "http://l/2", Genre: "adult", Rating: "XXX"},
+		[]store.LiveTVChannel{{Name: "Late", URL: "http://x/late", Genre: "adult", Rating: "XXX"}}, 60); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() bool { return strings.Contains(get(h, l.tunerURL()).Body.String(), ",Late\n") }
+	if listed() {
+		t.Error("an adult channel was published before any check")
+	}
+	for v, want := range map[string]bool{"true": true, "false": false} {
+		if err := l.db.SetSetting(liveTVAdultOKSetting, v); err != nil {
+			t.Fatal(err)
+		}
+		if listed() != want {
+			t.Errorf("adult_ok=%s: listed=%v", v, !want)
+		}
+	}
+	// Jellyfin is not configured here, so the sync cannot check anybody and must not unlock.
+	_ = l.db.SetSetting(liveTVAdultOKSetting, "")
+	if st := l.syncOnce(); st.Error == "" || listed() {
+		t.Errorf("a failed check released the adult channels: %+v", st)
 	}
 }
