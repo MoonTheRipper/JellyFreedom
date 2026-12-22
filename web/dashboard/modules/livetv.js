@@ -15,6 +15,9 @@ import {icon} from '../../shared/icons.js';
 const PAGE = 60;
 // How many channels one check request asks about. The server's limit is 12.
 const CHECK_BATCH = 8;
+// Requests at once, and channels in each, while hunting. One slow station holds up its whole
+// request, so several small ones keep results coming.
+const HUNT_LANES = 4, HUNT_BATCH = 4;
 
 let state = null;      // the last GET /api/livetv
 let draft = null;      // the playlist being edited, or null
@@ -33,12 +36,14 @@ export function initLiveTV() {
   section.addEventListener('click', e => {
     const hit = name => e.target.closest(`[data-tv-${name}]`);
     if (hit('read'))      { readPlaylist($('tv-url').value); return; }
+    if (hit('upload'))    { $('tv-file').click(); return; }
     if (hit('refresh'))   { refreshLiveTV(); return; }
     if (hit('cancel'))    { closeDraft(); return; }
     if (hit('save'))      { save(); return; }
     if (hit('more'))      { shown += PAGE; renderRows(); checkVisible(); return; }
     if (hit('all'))       { setAll(true); return; }
     if (hit('none'))      { setAll(false); return; }
+    if (hit('hunt'))      { hunt(); return; }
     if (hit('stop'))      { stopPreview(); return; }
     if (hit('sync'))      { act('/api/livetv/sync', 'Updating Jellyfin'); return; }
     if (hit('protect'))   { protect(); return; }
@@ -58,6 +63,9 @@ export function initLiveTV() {
     } else if (t.id === 'tv-rating') {
       draft.rating = t.value;
       renderRows();
+    } else if (t.id === 'tv-file') {
+      if (t.files[0]) upload(t.files[0]);
+      t.value = ''; // so the same file can be picked again
     } else if (t.id === 'tv-name') {
       draft.name = t.value;
     } else if (t.dataset.tvRowRating !== undefined) {
@@ -68,6 +76,11 @@ export function initLiveTV() {
   });
   $('tv-search').addEventListener('input', debounce(() => { shown = PAGE; renderRows(); checkVisible(); }, 200));
   $('tv-url').addEventListener('keydown', e => { if (e.key === 'Enter') readPlaylist($('tv-url').value); });
+}
+
+export function enterLiveTV() {
+  refreshLiveTV();
+  checkVisible(); // picks up where leaving the page stopped it
 }
 
 export function leaveLiveTV() {
@@ -139,18 +152,29 @@ function protect() {
 
 /* ── Reading a playlist ───────────────────────────────────────────────── */
 
-async function readPlaylist(url) {
+function readPlaylist(url) {
   if (!url.trim()) { toast('Paste a playlist address first', {ok: false}); return; }
+  openDraft('[data-tv-read]', () => post('/api/livetv/preview', {url}));
+}
+
+function upload(file) {
+  if (file.size > 8 << 20) { toast('That file is larger than 8 MB', {ok: false}); return; }
+  openDraft('[data-tv-upload]', () => apiFetch(`/api/livetv/upload?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file,
+  }));
+}
+
+async function openDraft(button, read) {
   if (!state) await refreshLiveTV();
-  const btn = document.querySelector('[data-tv-read]');
+  const btn = document.querySelector(button), label = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Reading…';
   try {
-    const p = await post('/api/livetv/preview', {url});
+    const p = await read();
     const g = genre(p.genre || guessGenre({...p, name: p.name || ''}));
     draft = {
       id: p.preview_id, name: p.name || '', genre: g.id, rating: p.rating || g.default_rating,
-      saved: p.saved, truncated: p.truncated, skipped: p.skipped,
+      saved: p.saved, truncated: p.truncated, skipped: p.skipped, hunt: false,
       channels: p.channels.map(c => ({...c, status: '', touched: p.saved})),
     };
     // A short list starts with everything kept, so you remove what you do not want. A long
@@ -167,7 +191,7 @@ async function readPlaylist(url) {
     toast(e.message, {ok: false});
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Read playlist';
+    btn.textContent = label;
   }
 }
 
@@ -207,17 +231,41 @@ function renderDraft() {
   renderRows();
 }
 
-function matching() {
+function searched() {
   const q = $('tv-search').value.trim().toLowerCase();
   return q ? draft.channels.filter(c => (c.name + ' ' + c.group).toLowerCase().includes(q)) : draft.channels;
+}
+
+// While hunting, only what is known to work is listed, so rows are only ever added and
+// nothing moves under a finger.
+const matching = () => draft.hunt ? searched().filter(c => c.status === 'ok' || c.kept) : searched();
+
+/* Old lists are mostly dead: hundreds of rows can hide a dozen that play. This checks every
+   channel instead of the ones on screen. */
+function hunt() {
+  draft.hunt = !draft.hunt;
+  shown = PAGE;
+  renderRows();
+  checkVisible();
+}
+
+function renderHunt() {
+  const btn = $('tv-hunt'), all = searched();
+  btn.hidden = draft.channels.length <= PAGE;
+  btn.textContent = draft.hunt ? 'Show all channels' : 'Find working channels';
+  const ok = all.filter(c => c.status === 'ok').length, done = ok + all.filter(c => c.status === 'bad').length;
+  $('tv-hunt-note').textContent = !draft.hunt ? ''
+    : done < all.length ? `Checking… ${done} of ${all.length} done, ${ok} work so far.`
+    : `Checked all ${all.length}. ${ok} work.`;
 }
 
 function renderRows() {
   if (!draft) return;
   const list = matching();
   $('tv-rows').innerHTML = list.slice(0, shown).map(draftRow).join('') ||
-    '<p class="hint">No channel matches that search.</p>';
+    (draft.hunt ? '' : '<p class="hint">No channel matches that search.</p>');
   $('tv-more').hidden = list.length <= shown;
+  renderHunt();
   renderCount();
 }
 
@@ -263,13 +311,20 @@ function setAll(on) {
   renderRows();
 }
 
-/* Check what is on screen, a few at a time. A channel that does not work is dropped from
-   the selection, unless the operator has already decided about it. */
-async function checkVisible() {
-  const run = ++checkRun, mine = draft;
-  if (!mine) return;
+/* Check what is on screen, or everything while hunting, a few at a time. A channel that does
+   not work is dropped from the selection, unless the operator has already decided about it. */
+function checkVisible() {
+  const run = ++checkRun;
+  if (!draft) return;
+  // Whatever an abandoned run was still asking about is asked again.
+  draft.channels.forEach(c => { if (c.status === 'busy') c.status = ''; });
+  for (let i = 0; i < (draft.hunt ? HUNT_LANES : 1); i++) checkLane(run, draft);
+}
+
+async function checkLane(run, mine) {
   for (;;) {
-    const batch = matching().slice(0, shown).filter(c => !c.status || c.status === 'busy').slice(0, CHECK_BATCH);
+    const batch = (mine.hunt ? searched() : matching().slice(0, shown)).filter(c => !c.status)
+      .slice(0, mine.hunt ? HUNT_BATCH : CHECK_BATCH);
     if (!batch.length) return;
     batch.forEach(c => { c.status = 'busy'; redraw(c); });
     let res;
@@ -287,7 +342,12 @@ async function checkVisible() {
       c.error = r.error || '';
       if (!r.ok && !c.touched) c.kept = false;
       redraw(c);
+      const rows = $('tv-rows');
+      if (mine.hunt && r.ok && run === checkRun && rows.childElementCount < shown && !rows.querySelector(`[data-tv-row="${c.i}"]`)) {
+        rows.insertAdjacentHTML('beforeend', draftRow(c));
+      }
     }
+    if (mine.hunt) { $('tv-more').hidden = matching().length <= shown; renderHunt(); }
     renderCount();
     if (run !== checkRun) return;
   }
@@ -332,7 +392,10 @@ async function preview(path, name) {
     // No worker: it would load from a blob: address, which the page's policy forbids.
     player = new Hls({enableWorker: false, maxBufferLength: 20});
     player.on(Hls.Events.ERROR, (_, d) => {
-      if (d.fatal) { failed(d.type === Hls.ErrorTypes.MEDIA_ERROR || /codec|incompatible/i.test(d.details)); player?.destroy(); player = null; }
+      if (d.fatal && d.response?.code === 415) {
+        note.textContent = 'This channel sends plain video, which a browser cannot preview. It plays in Jellyfin.';
+        player?.destroy(); player = null;
+      } else if (d.fatal) { failed(d.type === Hls.ErrorTypes.MEDIA_ERROR || /codec|incompatible/i.test(d.details)); player?.destroy(); player = null; }
     });
     player.loadSource(path);
     player.attachMedia(video);
@@ -368,7 +431,9 @@ function renderSaved() {
     return `<div class="tv-source">
       <div class="tv-source-head">
         <div class="tv-main"><div class="tv-name">${esc(s.name)}</div>
-          <div class="tv-meta">${esc(genre(s.genre).label)} · ${chans.length} channels${s.fetched_at ? ` · read ${esc(relTime(s.fetched_at))}` : ''}</div>
+          <div class="tv-meta">${esc(genre(s.genre).label)} · ${chans.length} channels${
+            s.url.startsWith('upload:') ? ` · file uploaded ${esc(relTime(s.added_at))}`
+              : s.fetched_at ? ` · read ${esc(relTime(s.fetched_at))}` : ''}</div>
           ${s.last_error ? `<div class="ws-error">${icon('alert')} ${esc(s.last_error)}</div>` : ''}</div>
         <button class="btn" type="button" data-tv-edit="${s.id}">Choose channels</button>
         <button class="btn danger" type="button" data-tv-delete="${s.id}" data-name="${esc(s.name)}">Remove</button>

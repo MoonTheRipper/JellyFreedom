@@ -15,7 +15,7 @@ import {initChecklist, renderChecklist, hasBlockingIssues} from './modules/check
 import {initServices, fetchStatus} from './modules/services.js';
 import {initVpn, refreshVpn} from './modules/vpn.js';
 import {initWebSources, refreshWebSources} from './modules/websources.js';
-import {initLiveTV, refreshLiveTV, leaveLiveTV} from './modules/livetv.js';
+import {initLiveTV, enterLiveTV, leaveLiveTV} from './modules/livetv.js';
 import {initLogs, stopAutoLog} from './modules/logs.js';
 import {initUsers, fetchUsers} from './modules/users.js';
 import {initTasks, fetchTasks, stopTaskPolling} from './modules/tasks.js';
@@ -50,7 +50,7 @@ async function init() {
   nav.onEnter('health', fetchStatus);
   nav.onEnter('vpn', refreshVpn);
   nav.onEnter('websources', refreshWebSources);
-  nav.onEnter('livetv', refreshLiveTV);
+  nav.onEnter('livetv', enterLiveTV);
   nav.onEnter('users', fetchUsers);
   nav.onEnter('tasks', fetchTasks);
   nav.onEnter('settings', fetchSettings);

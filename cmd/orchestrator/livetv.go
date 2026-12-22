@@ -212,7 +212,8 @@ func (l *liveTV) fetch(ctx context.Context, up upstream, rng string) (*http.Resp
 	return l.http.Do(req)
 }
 
-// relay answers with whatever is at up, rewriting it first if it is a manifest.
+// relay answers with whatever is at up, rewriting it first if it is a manifest. An empty
+// contentType means only a manifest will do.
 func (l *liveTV) relay(w http.ResponseWriter, r *http.Request, up upstream, contentType string) error {
 	resp, err := l.fetch(r.Context(), up, r.Header.Get("Range"))
 	if err != nil {
@@ -258,6 +259,12 @@ func (l *liveTV) relay(w http.ResponseWriter, r *http.Request, up upstream, cont
 		return errors.New("answered with a web page")
 	}
 
+	if contentType == "" {
+		// Endless plain video. A browser player would read it for ever, waiting for a manifest.
+		http.Error(w, "this channel is plain video, not HLS", http.StatusUnsupportedMediaType)
+		return errors.New("is plain video, not HLS")
+	}
+
 	h.Set("Content-Type", contentType)
 	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
 		if v := resp.Header.Get(k); v != "" {
@@ -270,6 +277,8 @@ func (l *liveTV) relay(w http.ResponseWriter, r *http.Request, up upstream, cont
 	return nil
 }
 
+var errUnreachable = errors.New("could not be reached")
+
 // probe reports whether a channel really delivers video: it follows the manifest down to
 // the first media bytes. A manifest alone proves little, since a geo-blocked channel often
 // serves one and then refuses every segment.
@@ -279,7 +288,11 @@ func (l *liveTV) probe(ctx context.Context, up upstream) error {
 	for depth := 0; depth < 4; depth++ {
 		resp, err := l.fetch(ctx, up, "")
 		if err != nil {
-			return errors.New("could not be reached")
+			if depth > 0 {
+				// The channel's own server answered; one it points at did not.
+				return errors.New("its video server could not be reached")
+			}
+			return errUnreachable
 		}
 		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 		resp.Body.Close()
@@ -293,6 +306,9 @@ func (l *liveTV) probe(ctx context.Context, up upstream) error {
 			}
 			if t[0] == '<' {
 				return errors.New("answered with a web page")
+			}
+			if isText(t) {
+				return errors.New("answered with text, not video")
 			}
 			return nil
 		}
@@ -309,6 +325,20 @@ func (l *liveTV) probe(ctx context.Context, up upstream) error {
 		up.URL = next
 	}
 	return errors.New("has too many nested playlists")
+}
+
+// isText reports whether data opens with a run of plain text, as an error message or a link
+// to another list does. Subtitles are text too, and belong to a stream that works.
+func isText(data []byte) bool {
+	if bytes.HasPrefix(data, []byte("WEBVTT")) {
+		return false
+	}
+	for _, b := range data[:min(len(data), 64)] {
+		if (b < 0x20 && b != '\t' && b != '\r' && b != '\n') || b > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // ── What Jellyfin fetches ─────────────────────────────────────────────────────
@@ -399,8 +429,9 @@ func registerLiveTVRelay(mux *http.ServeMux, l *liveTV) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		ct := mediaTypes[strings.ToLower(path.Ext(r.PathValue("name")))]
-		if ct == "" {
+		ext := strings.ToLower(path.Ext(r.PathValue("name")))
+		ct := mediaTypes[ext]
+		if ct == "" && ext != ".m3u8" {
 			ct = "video/mp2t"
 		}
 		if err := l.relay(w, r, up, ct); err != nil && r.Context().Err() == nil {

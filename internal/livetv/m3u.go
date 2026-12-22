@@ -1,4 +1,4 @@
-// Package livetv reads IPTV playlists and rewrites HLS manifests so that a channel can be
+// Package livetv reads IPTV channel lists and rewrites HLS manifests so that a channel can be
 // relayed through the VPN without any address in it being fetched directly.
 //
 // It does no networking. Fetching belongs to the caller, which dials through the
@@ -6,11 +6,7 @@
 package livetv
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
-	"fmt"
-	"io"
 	"net/url"
 	"regexp"
 	"strings"
@@ -50,9 +46,6 @@ type Playlist struct {
 	Skipped int
 }
 
-// ErrNotPlaylist means the document is not an M3U playlist, which is usually an HTML page.
-var ErrNotPlaylist = errors.New("that address did not return an M3U playlist")
-
 // resolutionRe matches the "(1080p)" public lists append to names. It is noise in a guide, and
 // it changes when a station changes encoder, which would look like a different channel.
 var resolutionRe = regexp.MustCompile(`\s*\(\d{3,4}[pi]\)`)
@@ -79,37 +72,12 @@ func ValidateURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// Parse reads an M3U playlist fetched from sourceURL.
-//
-// An address that is itself an HLS stream, rather than a list of channels, comes back as a
-// single entry pointing at sourceURL, so pasting one channel works too.
-func Parse(r io.Reader, sourceURL string) (*Playlist, error) {
-	base, err := url.Parse(sourceURL)
-	if err != nil {
-		return nil, fmt.Errorf("playlist address: %w", err)
-	}
-	data, err := io.ReadAll(io.LimitReader(r, MaxPlaylistBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read playlist: %w", err)
-	}
-	if len(data) > MaxPlaylistBytes {
-		return nil, fmt.Errorf("that playlist is larger than %d MB", MaxPlaylistBytes>>20)
-	}
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	if IsManifest(data) {
-		return &Playlist{Entries: []Entry{{Name: nameFromURL(base), URL: base.String()}}}, nil
-	}
-
-	out := &Playlist{}
-	seen := map[string]bool{}
+// parseM3U reads M3U and M3U8 channel lists.
+func parseM3U(data []byte, c *collector) error {
 	var cur Entry
 	have, sawTag := false, false
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	return eachLine(data, func(line string) error {
 		switch {
-		case line == "":
 		case hasTag(line, "#EXTM3U"):
 			sawTag = true
 		case hasTag(line, "#EXTINF"):
@@ -117,51 +85,23 @@ func Parse(r io.Reader, sourceURL string) (*Playlist, error) {
 			cur = parseExtinf(line)
 		case hasTag(line, "#EXTGRP"):
 			if have && cur.Group == "" {
-				cur.Group = clean(afterColon(line))
+				cur.Group = afterColon(line)
 			}
 		case hasTag(line, "#EXTVLCOPT"):
 			k, v, _ := strings.Cut(afterColon(line), "=")
-			switch strings.ToLower(strings.TrimSpace(k)) {
-			case "http-user-agent":
-				cur.UserAgent = clean(v)
-			case "http-referrer", "http-referer":
-				cur.Referrer = clean(v)
-			}
+			setHeader(&cur, k, v)
 		case strings.HasPrefix(line, "#"):
 		default:
-			// Without a tag first this is HTML or plain text, not a playlist.
+			// Text before the first tag means this is a page that quotes a playlist.
 			if !sawTag {
-				return nil, ErrNotPlaylist
+				return ErrNotPlaylist
 			}
 			e := cur
 			cur, have = Entry{}, false
-			ref, perr := base.Parse(line)
-			if perr != nil || !isHTTP(ref) || len(line) > maxURLLen {
-				out.Skipped++
-				continue
-			}
-			e.URL = ref.String()
-			if seen[e.URL] {
-				continue
-			}
-			if len(out.Entries) >= MaxEntries {
-				out.Truncated = true
-				return out, nil
-			}
-			seen[e.URL] = true
-			if e.Name == "" {
-				e.Name = nameFromURL(ref)
-			}
-			out.Entries = append(out.Entries, e)
+			return c.add(e, line)
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read playlist: %w", err)
-	}
-	if !sawTag {
-		return nil, ErrNotPlaylist
-	}
-	return out, nil
+		return nil
+	})
 }
 
 // parseExtinf reads `#EXTINF:-1 tvg-id="x" group-title="News",Channel name`.
@@ -178,21 +118,19 @@ func parseExtinf(line string) Entry {
 			break
 		}
 	}
-	e := Entry{Name: clean(resolutionRe.ReplaceAllString(name, ""))}
+	e := Entry{Name: strings.TrimSpace(name)}
 	for _, m := range attrRe.FindAllStringSubmatch(attrs, -1) {
 		switch strings.ToLower(m[1]) {
 		case "tvg-id":
-			e.TVGID = clean(m[2])
+			e.TVGID = m[2]
 		case "tvg-name":
 			if e.Name == "" {
-				e.Name = clean(m[2])
+				e.Name = m[2]
 			}
 		case "tvg-logo":
-			if u, err := url.Parse(strings.TrimSpace(m[2])); err == nil && isHTTP(u) && len(m[2]) <= maxURLLen {
-				e.Logo = u.String()
-			}
+			e.Logo = m[2]
 		case "group-title":
-			e.Group = clean(m[2])
+			e.Group = m[2]
 		}
 	}
 	return e
@@ -217,10 +155,12 @@ func nameFromURL(u *url.URL) string {
 	if i := strings.LastIndexByte(p, '/'); i >= 0 {
 		p = p[i+1:]
 	}
-	if p = clean(p); p != "" {
-		return p
+	for _, name := range []string{p, u.Hostname()} {
+		if name = clean(name); name != "" {
+			return name
+		}
 	}
-	return u.Hostname()
+	return "Channel"
 }
 
 // clean drops control characters and bounds the length. Every field comes from a third

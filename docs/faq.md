@@ -151,9 +151,10 @@ saying so, and so are live streams.
 
 ### Can I watch live TV?
 
-Yes. Paste an IPTV playlist into the dashboard's **Live TV** section, keep the channels you
-want, and they appear in Jellyfin under Live TV with the ratings you gave them. Every channel is
-fetched through the VPN. JellyFreedom comes with no channels or playlists. See
+Yes. Paste the address of an IPTV playlist into the dashboard's **Live TV** section, or upload
+one as a file (M3U, PLS, XSPF, W3U, Enigma2 and others). Keep the channels you want, and they
+appear in Jellyfin under Live TV with the ratings you gave them. Every channel is fetched
+through the VPN. JellyFreedom comes with no channels or playlists. See
 [first-run.md](first-run.md#11-optional-add-live-tv-channels).
 
 There is no programme guide yet, so Jellyfin shows channel names without what is on.

@@ -326,12 +326,27 @@ If a link that used to work stops extracting, the fix is nearly always a newer e
 
 ## 11. Optional: add live TV channels
 
-Dashboard → **Live TV**. Paste the address of an IPTV playlist (an `.m3u` file) and press
-**Read playlist**.
+Dashboard → **Live TV**. Paste the address of an IPTV playlist and press **Read playlist**, or
+press **Upload a file** if you have the playlist as a file.
 
-1. JellyFreedom lists the channels and tests them. One that does not work is dropped from your
-   selection. A short playlist starts with everything kept; a long one starts empty, so search
-   for what you want.
+Either way it can be:
+
+| Format | Usual file name |
+|---|---|
+| M3U | `.m3u`, `.m3u8` |
+| PLS, XSPF, ASX | `.pls`, `.xspf`, `.asx` |
+| Wiseplay and other JSON lists | `.w3u`, `.json` |
+| Enigma2 bouquet, from a satellite receiver | `userbouquet.….tv` |
+| CSV with a header row that names a `name` and a `url` column | `.csv` |
+| Plain text, with `name,address` or just an address on each line | `.txt` |
+
+The contents decide the format, not the file name. The limit is 8 MB and 5,000 channels. Unpack
+a `.zip` or `.gz` first. An XMLTV file (`.xml`) is a programme guide, not a list of channels.
+
+1. JellyFreedom lists the channels and tests the ones on screen. One that does not work is
+   dropped from your selection. A short playlist starts with everything kept; a long one starts
+   empty, so search for what you want. Old lists are often mostly dead: **Find working channels**
+   tests all of them and lists only those that play.
 2. **Watch** previews a channel on the page. **✕** removes it.
 3. Pick a **genre** and a **rating**. Both apply to the whole playlist, and you can change the
    rating of a single channel.
@@ -346,6 +361,9 @@ sports at 701, general at 801 and adult at 901.
 out of Jellyfin until every account with a limit also blocks *unrated* channels. The Live TV
 page tells you when that is needed and can change it for you. An account with no limit sees
 every channel, so give anyone who should not see adult channels their own limited account.
+
+A playlist you gave as an address is read again once a day, so a channel that moves keeps
+working. A file cannot be. When you get a newer one, upload it, save it, and remove the old one.
 
 A rating belongs to the channel, not to what is on it at the moment. A channel that shows
 cartoons by day and films at night has one rating, so choose it for the strongest thing it shows.

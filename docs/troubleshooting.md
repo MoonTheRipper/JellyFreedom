@@ -595,9 +595,11 @@ Jellyfin has not rescanned. Trigger a scan from the dashboard's Tasks section.
 | Reason | What it means |
 |---|---|
 | `answered HTTP 403` | The station refuses your VPN's address or country. Many public broadcasters only serve their own country. A VPN server there may work. |
-| `could not be reached` | The station is offline, or the tunnel is down. If *every* channel says this, it is the tunnel. |
+| `could not be reached` | The station is offline, or the tunnel is down. If *every* channel says this, it is the tunnel. After three failures on one server, its other channels are not tried. |
+| `its video server could not be reached` | The channel exists, but the server it names for the video does not answer. |
+| `answered with text, not video`, `answered with a web page` | The address still exists but the channel does not. Common in old lists. |
 | `answered HTTP 404`, `has nothing playing` | The channel has moved or closed. |
-| `no longer in the playlist` | The playlist's owner dropped it. Playlists are read again once a day. |
+| `no longer in the playlist` | The playlist's owner dropped it. Playlists given as an address are read again once a day. |
 | `uses a format that cannot be relayed` | It cannot be sent through the VPN safely, so it is refused. |
 
 If they all fail, check the proxy:
@@ -608,8 +610,14 @@ systemctl status jf-netnsproxy
 curl -s --socks5-hostname 10.42.0.2:1080 -o /dev/null -w '%{http_code}\n' https://api.github.com/
 ```
 
-**The preview fails but the channel "Works".** Your browser cannot play that video format.
-Jellyfin converts it, so try it there.
+**The preview fails but the channel "Works".** Your browser cannot play that video format, or
+the channel sends plain video, which the page cannot preview. Jellyfin converts it, so try it
+there.
+
+**A file is refused.** The message says why. `not a channel list JellyFreedom can read` means it
+is none of the [supported formats](first-run.md#11-optional-add-live-tv-channels), or that it is
+a text file whose first line is not a channel. `no channels JellyFreedom can play` means every
+address in it is something other than `http` or `https`, such as `rtmp` or `udp`.
 
 **Channels are missing in Jellyfin.** The Live TV page says whether the last update reached
 Jellyfin and why not. Adult channels are held back until every account with a rating limit also

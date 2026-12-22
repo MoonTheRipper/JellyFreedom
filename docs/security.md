@@ -76,6 +76,9 @@ ones through the same proxy as web sources.
   carries its real address encrypted and signed. Nobody can make one up to use your server as a
   proxy, and the station's address does not appear in Jellyfin's logs.
 - **When the tunnel is down, channels stop.** There is no direct fallback.
+- **An uploaded playlist stays here.** It is read on your server and kept in its database, so you
+  can change your selection later. Removing the playlist deletes it. These files often contain
+  the user name and password of a subscription, and so do backups of that database.
 
 A playlist added to Jellyfin directly has none of this protection.
 

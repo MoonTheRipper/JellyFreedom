@@ -50,9 +50,23 @@ var (
 	ErrLiveTVFull     = errors.New("that would be more channels than the limit")
 )
 
+// liveTVUpload starts the URL of a playlist that was uploaded rather than fetched.
+const liveTVUpload = "upload:"
+
+// LiveTVUploadURL names an uploaded playlist by its contents. The file name would not do:
+// half of them are called playlist.m3u, and saving one would replace another.
+func LiveTVUploadURL(content []byte) string {
+	sum := sha256.Sum256(content)
+	return liveTVUpload + base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
+// IsLiveTVUpload reports whether a source URL names an uploaded file.
+func IsLiveTVUpload(sourceURL string) bool { return strings.HasPrefix(sourceURL, liveTVUpload) }
+
 // LiveTVSource is one playlist.
 type LiveTVSource struct {
-	ID        int64      `json:"id"`
+	ID int64 `json:"id"`
+	// URL is where the playlist is read from, or an "upload:" name.
 	URL       string     `json:"url"`
 	Name      string     `json:"name"`
 	Genre     string     `json:"genre"`
@@ -61,6 +75,8 @@ type LiveTVSource struct {
 	AddedAt   time.Time  `json:"added_at"`
 	FetchedAt *time.Time `json:"fetched_at"`
 	LastError string     `json:"last_error"`
+	// File is an uploaded playlist's gzipped contents. It is only set when saving one.
+	File []byte `json:"-"`
 }
 
 // LiveTVChannel is one kept channel.
@@ -149,6 +165,11 @@ func (s *Store) SaveLiveTVSource(src LiveTVSource, keep []LiveTVChannel, max int
 			rating = excluded.rating, fetched_at = CURRENT_TIMESTAMP, last_error = ''`,
 		src.URL, src.Name, src.Genre, src.Rating, src.AddedBy); err != nil {
 		return 0, err
+	}
+	if len(src.File) > 0 {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO livetv_files (source_url, data) VALUES (?, ?)`, src.URL, src.File); err != nil {
+			return 0, err
+		}
 	}
 	var id int64
 	if err := tx.QueryRow(`SELECT id FROM livetv_sources WHERE url = ?`, src.URL).Scan(&id); err != nil {
@@ -257,6 +278,16 @@ func (s *Store) ListLiveTVSources() ([]*LiveTVSource, error) {
 	return out, rows.Err()
 }
 
+// LiveTVFile returns an uploaded playlist as it was saved, still gzipped.
+func (s *Store) LiveTVFile(sourceURL string) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRow(`SELECT data FROM livetv_files WHERE source_url = ?`, sourceURL).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrLiveTVNotFound
+	}
+	return data, err
+}
+
 // ListLiveTVChannels returns every kept channel in channel-number order.
 func (s *Store) ListLiveTVChannels() ([]*LiveTVChannel, error) {
 	rows, err := s.db.Query(`SELECT ` + liveTVChannelCols + ` FROM livetv_channels ORDER BY number`)
@@ -292,6 +323,9 @@ func (s *Store) DeleteLiveTVSource(id int64) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`DELETE FROM livetv_channels WHERE source_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM livetv_files WHERE source_url = (SELECT url FROM livetv_sources WHERE id = ?)`, id); err != nil {
 		return err
 	}
 	res, err := tx.Exec(`DELETE FROM livetv_sources WHERE id = ?`, id)

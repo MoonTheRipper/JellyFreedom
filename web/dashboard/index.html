@@ -200,8 +200,13 @@
           <label class="sr-only" for="tv-url">Playlist address</label>
           <input type="text" inputmode="url" id="tv-url" autocomplete="off" spellcheck="false" placeholder="https://…/playlist.m3u">
           <button class="btn primary" type="button" data-tv-read="1">Read playlist</button>
+          <!-- No accept list: an iPhone greys out every extension it does not know. -->
+          <input type="file" id="tv-file" hidden>
+          <button class="btn" type="button" data-tv-upload="1">Upload a file</button>
         </div>
-        <p class="hint">Nothing is added until you press Save.</p>
+        <p class="hint">Reads M3U, M3U8, PLS, XSPF, ASX, W3U and other JSON lists, Enigma2 bouquets
+          (.tv), CSV, and text files with a name and address on each line. Nothing is added until
+          you press Save.</p>
       </div>
 
       <div id="tv-player" class="tv-player" hidden>
@@ -224,7 +229,9 @@
           <input type="search" id="tv-search" placeholder="Search channels" autocomplete="off">
           <button class="btn" type="button" data-tv-all="1">Keep all shown</button>
           <button class="btn" type="button" data-tv-none="1">Keep none</button>
+          <button class="btn" type="button" id="tv-hunt" data-tv-hunt="1" hidden></button>
         </div>
+        <p class="hint" id="tv-hunt-note" role="status"></p>
         <div id="tv-rows"></div>
         <button class="btn" type="button" id="tv-more" data-tv-more="1" hidden>Show more</button>
         <div class="tv-save">

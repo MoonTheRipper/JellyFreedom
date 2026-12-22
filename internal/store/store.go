@@ -724,6 +724,11 @@ func (s *Store) migrate() error {
 		fetched_at DATETIME,
 		last_error TEXT     NOT NULL DEFAULT ''
 	);
+	-- An uploaded playlist, gzipped. A URL can be read again; a file cannot.
+	CREATE TABLE IF NOT EXISTS livetv_files (
+		source_url TEXT PRIMARY KEY,
+		data       BLOB NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS livetv_channels (
 		id         TEXT     PRIMARY KEY,
 		source_id  INTEGER  NOT NULL,

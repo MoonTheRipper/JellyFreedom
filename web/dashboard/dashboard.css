@@ -315,6 +315,8 @@ pre.log{background:#090b10;border:1px solid var(--border);border-radius:var(--r-
 .ws-queue-actions select{min-width:160px}
 
 /* ── Live TV ──────────────────────────────────────────────────────────────── */
+/* .btn sets display, which would beat the hidden attribute. */
+#section-livetv [hidden]{display:none}
 .tv-fields{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}
 .tv-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:1 1 150px}
 .tv-row,.tv-source-head{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)}

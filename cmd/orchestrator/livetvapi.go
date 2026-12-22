@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,9 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,8 +44,39 @@ const (
 // channels by position and never learns their addresses.
 type liveTVPreview struct {
 	url     string
+	name    string
+	file    []byte // an uploaded playlist, gzipped; nil for one that came from a URL
 	entries []livetv.Entry
 	at      time.Time
+
+	// silent counts the failures to reach each host. See hostIsDead.
+	silentMu sync.Mutex
+	silent   map[string]int
+}
+
+// liveTVGiveUp is how many channels on one server have to fail to connect before the rest are
+// assumed to as well.
+const liveTVGiveUp = 3
+
+// hostIsDead reports whether to skip a channel because its server never answers. Old lists
+// hold hundreds of channels on one address that is gone, and each would wait out a timeout.
+func (p *liveTVPreview) hostIsDead(host string) bool {
+	p.silentMu.Lock()
+	defer p.silentMu.Unlock()
+	return p.silent[host] >= liveTVGiveUp
+}
+
+func (p *liveTVPreview) noteProbe(host string, err error) {
+	p.silentMu.Lock()
+	defer p.silentMu.Unlock()
+	if p.silent == nil {
+		p.silent = map[string]int{}
+	}
+	if errors.Is(err, errUnreachable) {
+		p.silent[host]++
+	} else {
+		p.silent[host] = -1 << 20 // it answered once, so it is there
+	}
 }
 
 // liveTVSync is how the last push to Jellyfin went.
@@ -67,6 +101,44 @@ func (l *liveTV) readPlaylist(ctx context.Context, playlistURL string) (*livetv.
 		return nil, fmt.Errorf("that address answered HTTP %d", resp.StatusCode)
 	}
 	return livetv.Parse(resp.Body, resp.Request.URL.String())
+}
+
+// readUpload reads a playlist file that came from the browser. It contacts nobody.
+func readUpload(data []byte, fileName string) (*livetv.Playlist, *liveTVPreview, error) {
+	p, err := livetv.Parse(bytes.NewReader(data), "")
+	if err != nil {
+		return nil, nil, err
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(data); err != nil {
+		return nil, nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, nil, err
+	}
+	name := strings.TrimSpace(clampExtracted(strings.TrimSuffix(fileName, path.Ext(fileName))))
+	if name == "" {
+		name = "Uploaded playlist"
+	}
+	return p, &liveTVPreview{url: store.LiveTVUploadURL(data), name: name, file: gz.Bytes()}, nil
+}
+
+// reopenUpload reads back a playlist file that was saved earlier.
+func (l *liveTV) reopenUpload(sourceURL string) (*livetv.Playlist, *liveTVPreview, error) {
+	gz, err := l.db.LiveTVFile(sourceURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := livetv.Parse(zr, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	return p, &liveTVPreview{url: sourceURL, name: "Uploaded playlist", file: gz}, nil
 }
 
 func (l *liveTV) remember(p *liveTVPreview) (string, error) {
@@ -209,18 +281,22 @@ func (l *liveTV) run() {
 		}
 	}
 	for range time.Tick(time.Hour) {
-		l.refreshDue()
+		l.refreshAll(liveTVRefreshEvery)
 	}
 }
 
-func (l *liveTV) refreshDue() {
+// refreshAll re-reads every playlist last read longer ago than age.
+func (l *liveTV) refreshAll(age time.Duration) {
 	srcs, err := l.db.ListLiveTVSources()
 	if err != nil {
 		slog.Warn("livetv: could not list playlists", "err", err)
 		return
 	}
 	for _, s := range srcs {
-		if s.FetchedAt != nil && time.Since(*s.FetchedAt) < liveTVRefreshEvery {
+		if store.IsLiveTVUpload(s.URL) {
+			continue // nowhere to read a newer one from
+		}
+		if s.FetchedAt != nil && time.Since(*s.FetchedAt) < age {
 			continue
 		}
 		p, err := l.readPlaylist(context.Background(), s.URL)
@@ -286,37 +362,19 @@ func registerLiveTVAPI(mux *http.ServeMux, l *liveTV) {
 		})
 	})
 
-	admin("POST /api/livetv/preview", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			URL string `json:"url"`
-		}
-		if err := decodeSmallJSON(w, r, &req); err != nil {
-			jsonErr(w, "malformed or oversized request body", http.StatusBadRequest)
-			return
-		}
-		u, err := livetv.ValidateURL(req.URL)
-		if err != nil {
-			jsonErr(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		p, err := l.readPlaylist(r.Context(), u)
-		if err != nil {
-			jsonErr(w, err.Error(), http.StatusBadGateway)
-			return
-		}
+	// open answers with a playlist's channels, and holds it so they can be checked and saved.
+	open := func(w http.ResponseWriter, r *http.Request, p *livetv.Playlist, pre *liveTVPreview) {
 		if len(p.Entries) == 0 {
 			jsonErr(w, "that playlist has no channels JellyFreedom can play", http.StatusUnprocessableEntity)
 			return
 		}
-		id, err := l.remember(&liveTVPreview{url: u, entries: p.Entries, at: time.Now()})
+		pre.entries, pre.at = p.Entries, time.Now()
+		id, err := l.remember(pre)
 		if err != nil {
 			httpFail(w, r, http.StatusInternalServerError, "could not hold the playlist", err)
 			return
 		}
-		out := map[string]any{"preview_id": id, "skipped": p.Skipped, "truncated": p.Truncated, "saved": false}
-		if pu, err := url.Parse(u); err == nil {
-			out["name"] = pu.Hostname()
-		}
+		out := map[string]any{"preview_id": id, "name": pre.name, "skipped": p.Skipped, "truncated": p.Truncated, "saved": false}
 		// An already saved playlist opens with what was kept from it.
 		kept := map[string]*store.LiveTVChannel{}
 		srcs, err := l.db.ListLiveTVSources()
@@ -325,7 +383,7 @@ func registerLiveTVAPI(mux *http.ServeMux, l *liveTV) {
 			return
 		}
 		for _, s := range srcs {
-			if s.URL != u {
+			if s.URL != pre.url {
 				continue
 			}
 			out["saved"], out["name"], out["genre"], out["rating"] = true, s.Name, s.Genre, s.Rating
@@ -361,6 +419,57 @@ func registerLiveTVAPI(mux *http.ServeMux, l *liveTV) {
 		}
 		out["channels"] = rows
 		jsonOK(w, out)
+	}
+
+	admin("POST /api/livetv/preview", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			URL string `json:"url"`
+		}
+		if err := decodeSmallJSON(w, r, &req); err != nil {
+			jsonErr(w, "malformed or oversized request body", http.StatusBadRequest)
+			return
+		}
+		// A saved upload is reopened from here, not fetched.
+		if store.IsLiveTVUpload(req.URL) {
+			p, pre, err := l.reopenUpload(req.URL)
+			if err != nil {
+				jsonErr(w, "that file is no longer here; upload it again", http.StatusNotFound)
+				return
+			}
+			open(w, r, p, pre)
+			return
+		}
+		u, err := livetv.ValidateURL(req.URL)
+		if err != nil {
+			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p, err := l.readPlaylist(r.Context(), u)
+		if err != nil {
+			jsonErr(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		open(w, r, p, &liveTVPreview{url: u, name: requestHost(u)})
+	})
+
+	// The body is the file itself. The name is only used to suggest one for the playlist.
+	admin("POST /api/livetv/upload", func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, livetv.MaxPlaylistBytes))
+		if err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				jsonErr(w, fmt.Sprintf("that file is larger than %d MB", livetv.MaxPlaylistBytes>>20), http.StatusRequestEntityTooLarge)
+				return
+			}
+			jsonErr(w, "the upload was interrupted", http.StatusBadRequest)
+			return
+		}
+		p, pre, err := readUpload(data, r.URL.Query().Get("name"))
+		if err != nil {
+			jsonErr(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		open(w, r, p, pre)
 	})
 
 	admin("POST /api/livetv/check", func(w http.ResponseWriter, r *http.Request) {
@@ -396,7 +505,17 @@ func registerLiveTVAPI(mux *http.ServeMux, l *liveTV) {
 				slots <- struct{}{}
 				defer func() { <-slots }()
 				e := p.entries[i]
-				if err := l.probe(r.Context(), upstream{URL: e.URL, UserAgent: e.UserAgent, Referrer: e.Referrer}); err != nil {
+				host := requestHost(e.URL)
+				if p.hostIsDead(host) {
+					res[n].Error = errUnreachable.Error()
+					return
+				}
+				err := l.probe(r.Context(), upstream{URL: e.URL, UserAgent: e.UserAgent, Referrer: e.Referrer})
+				if r.Context().Err() != nil {
+					return // the page went away; that says nothing about the channel
+				}
+				p.noteProbe(host, err)
+				if err != nil {
 					res[n].Error = err.Error()
 					return
 				}
@@ -460,13 +579,13 @@ func registerLiveTVAPI(mux *http.ServeMux, l *liveTV) {
 		}
 		name := strings.TrimSpace(clampExtracted(req.Name))
 		if name == "" {
-			name = requestHost(p.url)
+			name = p.name
 		}
 		by := ""
 		if u := api.UserFromContext(r); u != nil {
 			by = u.Username
 		}
-		id, err := l.db.SaveLiveTVSource(store.LiveTVSource{URL: p.url, Name: name, Genre: req.Genre, Rating: req.Rating, AddedBy: by},
+		id, err := l.db.SaveLiveTVSource(store.LiveTVSource{URL: p.url, Name: name, Genre: req.Genre, Rating: req.Rating, AddedBy: by, File: p.file},
 			keep, l.cfg.LiveTVMaxChannels())
 		if errors.Is(err, store.ErrLiveTVFull) {
 			jsonErr(w, err.Error(), http.StatusConflict)

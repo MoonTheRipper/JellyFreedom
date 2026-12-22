@@ -41,7 +41,7 @@ func TestParseSingleStreamAndRefusals(t *testing.T) {
 	if err != nil || len(p.Entries) != 1 || p.Entries[0].Name != "one" || p.Entries[0].URL != "http://a.example/live/one.m3u8" {
 		t.Fatalf("single stream: %+v %v", p, err)
 	}
-	for _, in := range []string{"<!doctype html>\n<html>", "", "http://a.example/x.m3u8\n"} {
+	for _, in := range []string{"<!doctype html>\n<html>", "", "page text\n#EXTM3U\nhttp://a.example/x\n"} {
 		if _, err := Parse(strings.NewReader(in), "http://a.example/"); !errors.Is(err, ErrNotPlaylist) {
 			t.Errorf("%q: got %v", in, err)
 		}
