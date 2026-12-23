@@ -229,8 +229,20 @@ last two minutes is answered `ready` instead, so a client that re-requests in a 
 most one refresh per window.
 
 Requests made by hand for one title (`POST /request`) have priority over the bulk rows that a
-season request or a subscription enqueues (`queue.priority`). Otherwise a single re-request
-waited behind every queued episode.
+season request, a pasted list or a subscription enqueues (`queue.priority`). Otherwise a single
+re-request waited behind every queued episode.
+
+**A pasted list** takes two calls, because a list says "Crash" and means one of four films.
+`POST /api/batch/match` reads the text and queues nothing; `POST /api/batch/request` queues what
+the user kept. `internal/titlelist` does the reading, in two halves. `Parse` finds what could be a
+title on each line and every way the line can be read: "Death Race 2000" is a name, "Inception
+2010" is a name and a year, "The Good, the Bad and the Ugly" is one title and "Heat, Ronin" is two.
+`Match` lets TMDB decide between the readings. A name and year that agree are `sure`; anything
+else is `check`, with a reason, and is not selected. A name that differs is compared with the
+title's other names on TMDB first, so "Seven" and German titles count as agreeing. Movies are
+queued before episodes, and the first season of every show before the second of any. Unlike
+`POST /request`, a list never refreshes something that is already `ready`. Queueing does not stop
+when the browser goes away.
 
 **Cancellation and removal.** A request can be cancelled while it is `pending` *or*
 `processing`: one row (`POST /api/queue/{id}/cancel`), or a whole show or season in one call

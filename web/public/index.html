@@ -103,6 +103,10 @@
       <span>Browse &amp; filter</span>
       <svg class="ic bf-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
     </button>
+    <a class="btn" href="#list">
+      <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg>
+      <span>Request a list</span>
+    </a>
     <p class="browse-summary" id="browse-summary"></p>
     <button type="button" class="btn ghost" id="browse-clear" hidden>
       <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
@@ -306,8 +310,33 @@
       <div class="queue-page-header">
         <h1>Request Queue</h1>
         <span id="queue-count-label" class="queue-count-label" role="status" aria-live="polite"></span>
+        <a class="btn sm" href="#list"><svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg> Request a list</a>
       </div>
       <div id="queue-page-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Request a list ────────────────────────────────────────────────────────
+     The results are rendered by modules/batch.js. -->
+<div id="page-list" class="page">
+  <div class="batch-wrap">
+    <h1>Request a list</h1>
+    <p class="batch-intro">Paste a list of movies and shows, laid out any way you like. JellyFreedom works out which is
+      which and shows you what it found before anything is requested. Names with a year are matched best.</p>
+    <form id="batch-form">
+      <label class="sr-only" for="batch-text">Your list of movies and shows</label>
+      <textarea id="batch-text" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"
+        placeholder="Heat (1995)&#10;2. Severance, 2022&#10;Breaking Bad – season 1&#10;Inception, The Matrix, Ronin"></textarea>
+      <div class="batch-actions">
+        <button type="submit" class="btn primary" id="batch-find">Find titles</button>
+        <button type="button" class="btn ghost" id="batch-clear" hidden>Clear</button>
+      </div>
+    </form>
+    <div id="batch-results"></div>
+    <div class="batch-bar" id="batch-bar" hidden>
+      <button type="button" class="btn primary" id="batch-request"></button>
+      <span id="batch-bar-note" role="status" aria-live="polite"></span>
     </div>
   </div>
 </div>

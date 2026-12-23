@@ -21,6 +21,13 @@ Entries for 0.1.0 – 0.2.1 are backfilled from the published GitHub release not
   parental controls then apply. Adult channels are held back until every Jellyfin account with a
   rating limit also blocks unrated channels; the page can make that change for you.
 - New `live_tv.max_channels` setting, 60 by default.
+- **Request a whole list at once.** Paste a list of movies and shows into the new **Request a
+  list** page, reached from Home and from the Queue. It can be laid out in any way: a chatbot's
+  numbered answer, a table, one line with commas, years in brackets or not. JellyFreedom works
+  out what each title is and whether it is a movie or a show, and shows you before anything is
+  requested. Titles it is not certain of are listed separately, with the other possibilities.
+  Shows can be requested in full, or only their first, latest or any one season. What you already
+  have is skipped, and a title you request by hand still goes ahead of the list.
 
 ### Changed
 - `jf-netnsproxy` now runs on every install. It used to need yt-dlp.
