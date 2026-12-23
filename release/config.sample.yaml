@@ -44,6 +44,10 @@ picker:
   max_size_gb: 20
   reject_cam: true
 
+# Live TV channels, added in the dashboard. Each one is fetched through the VPN namespace.
+live_tv:
+  max_channels: 60      # the most you can keep, across every playlist
+
 # Paste a video page URL in the dashboard (Links) and it becomes a Jellyfin entry. The
 # link is re-resolved every time you press play, and BOTH the lookup and the stream go
 # through the VPN namespace, so the site never sees your home address.

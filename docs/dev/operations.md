@@ -17,7 +17,7 @@ Everything here is native — systemd units and binaries, no containers.
 | Prowlarr | `prowlarr` | 9696, all interfaces, login required | `prowlarr` |
 | FlareSolverr | `flaresolverr` | 8191, localhost | `flaresolverr` |
 | TorrServer | `torrserver-netns` | 8090, **inside the `vpntorrent` namespace** | `torrserver` |
-| VPN proxy (web sources) | `jf-netnsproxy` | 1080, **inside the `vpntorrent` namespace** | `jellyfreedom` |
+| VPN proxy (web sources, Live TV) | `jf-netnsproxy` | 1080, **inside the `vpntorrent` namespace** | `jellyfreedom` |
 | VPN namespace setup | `vpntorrent-netns` (oneshot) | — | root |
 | Port-forward keeper | `vpntorrent-portforward` | — | root |
 | Watchdog | `vpntorrent-watchdog.timer` (60s) | — | root |

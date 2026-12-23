@@ -1225,7 +1225,7 @@ if [ -n "$D" ]; then
   if [ "$TS_REPLACED" = 1 ]; then systemctl reset-failed torrserver-netns.service; systemctl restart torrserver-netns.service; fi
   if [ -x "$FS_DIR/flaresolverr" ]; then systemctl enable --now flaresolverr.service; fi
   systemctl enable --now vpntorrent-portforward.service vpntorrent-watchdog.timer jf-tmpreaper.timer
-  if [ -x "$YTDLP_BIN" ]; then systemctl enable --now jf-netnsproxy.service; fi
+  systemctl enable --now jf-netnsproxy.service
   systemctl enable --now jellyfreedom.service
 else
   systemctl daemon-reload
@@ -1245,32 +1245,30 @@ else
   else warn "skipping torrserver-netns — no TorrServer binary"; fi
   if [ -x "$FS_DIR/flaresolverr" ]; then start_unit flaresolverr.service || mark flaresolverr "failed to start"; fi
   start_unit vpntorrent-portforward.service || true
-  # The in-namespace proxy. Started BEFORE the orchestrator so the first extraction has
-  # somewhere to dial; only started at all when there is an extractor to use it, since
-  # without yt-dlp it would be a listening socket with no caller.
+  # The in-namespace proxy. Started BEFORE the orchestrator so the first request has
+  # somewhere to dial. Always on: Live TV fetches every channel through it, and so do web
+  # sources when yt-dlp is installed.
   #
   # A restart, not enable --now: on an upgrade the unit is already active and running the
   # OLD binary, and `enable --now` would report success while leaving it there — the same
   # trap the orchestrator's own line below documents.
-  if [ -x "$YTDLP_BIN" ]; then
-    systemctl enable jf-netnsproxy.service >/dev/null 2>&1 || true
-    # Clear the start-limit first. A machine upgrading FROM the broken 0.5.3 has a unit
-    # that failed five times in a row, and systemd then refuses every further start with
-    # "Start request repeated too quickly" — including the one that would run the fixed
-    # unit. Without this the fix installs correctly and still never runs, and the user
-    # gets a successful update followed by a dead proxy.
-    systemctl reset-failed jf-netnsproxy.service >/dev/null 2>&1 || true
-    systemctl restart jf-netnsproxy.service >/dev/null 2>&1 || true
-    # `systemctl restart` returns once the process has forked, not once it has stayed up.
-    # This unit fails ~200ms in when it cannot read the veth, so restart reported success
-    # while the service was already dead and "websources ready" was printed over a service
-    # that had failed. Ask again after it has had a moment to fall over.
-    sleep 1
-    if systemctl is-active --quiet jf-netnsproxy.service; then ok "jf-netnsproxy.service"
-    else warn "jf-netnsproxy did not stay up — web sources will be unavailable"
-         hint "journalctl -u jf-netnsproxy -n 50 --no-pager"
-         mark websources "proxy failed to start"; fi
-  fi
+  systemctl enable jf-netnsproxy.service >/dev/null 2>&1 || true
+  # Clear the start-limit first. A machine upgrading FROM the broken 0.5.3 has a unit
+  # that failed five times in a row, and systemd then refuses every further start with
+  # "Start request repeated too quickly" — including the one that would run the fixed
+  # unit. Without this the fix installs correctly and still never runs, and the user
+  # gets a successful update followed by a dead proxy.
+  systemctl reset-failed jf-netnsproxy.service >/dev/null 2>&1 || true
+  systemctl restart jf-netnsproxy.service >/dev/null 2>&1 || true
+  # `systemctl restart` returns once the process has forked, not once it has stayed up.
+  # This unit fails ~200ms in when it cannot read the veth, so restart reported success
+  # while the service was already dead and "websources ready" was printed over a service
+  # that had failed. Ask again after it has had a moment to fall over.
+  sleep 1
+  if systemctl is-active --quiet jf-netnsproxy.service; then ok "jf-netnsproxy.service"
+  else warn "jf-netnsproxy did not stay up — Live TV and web sources will not play until it does"
+       hint "journalctl -u jf-netnsproxy -n 50 --no-pager"
+       if [ -x "$YTDLP_BIN" ]; then mark websources "proxy failed to start"; fi; fi
   systemctl enable --now vpntorrent-watchdog.timer >/dev/null 2>&1 || true
   # Fire it once now rather than waiting an hour: an install that warned about a full
   # /tmp during preflight should not leave it full.

@@ -66,6 +66,9 @@
     <button type="button" class="nav-item" data-section="websources">
       <span class="nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-link"></use></svg></span>
       Links</button>
+    <button type="button" class="nav-item" data-section="livetv">
+      <span class="nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-tv"></use></svg></span>
+      Live TV</button>
     <button type="button" class="nav-item" data-section="logs">
       <span class="nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-list"></use></svg></span>
       Logs</button>
@@ -177,6 +180,69 @@
       <div class="subsection">
         <h3 class="sub-title">Added links</h3>
         <div id="ws-list" class="vpn-configs"></div>
+      </div>
+    </section>
+
+    <!-- ── Live TV ───────────────────────────────────────────────────────── -->
+    <section id="section-livetv" class="section">
+      <div class="section-header">
+        <h2>Live TV</h2>
+        <button class="btn" type="button" data-tv-refresh="1">Refresh</button>
+      </div>
+      <p class="section-lead">Add an IPTV playlist, keep the channels you want, and they appear in
+        Jellyfin under Live TV. JellyFreedom fetches every channel through the VPN, so the station
+        never sees your home address.</p>
+      <div id="tv-status"></div>
+
+      <div class="subsection">
+        <h3 class="sub-title">Add a playlist</h3>
+        <div class="ws-add">
+          <label class="sr-only" for="tv-url">Playlist address</label>
+          <input type="text" inputmode="url" id="tv-url" autocomplete="off" spellcheck="false" placeholder="https://…/playlist.m3u">
+          <button class="btn primary" type="button" data-tv-read="1">Read playlist</button>
+          <!-- No accept list: an iPhone greys out every extension it does not know. -->
+          <input type="file" id="tv-file" hidden>
+          <button class="btn" type="button" data-tv-upload="1">Upload a file</button>
+        </div>
+        <p class="hint">Reads M3U, M3U8, PLS, XSPF, ASX, W3U and other JSON lists, Enigma2 bouquets
+          (.tv), CSV, and text files with a name and address on each line. Nothing is added until
+          you press Save.</p>
+      </div>
+
+      <div id="tv-player" class="tv-player" hidden>
+        <div class="tv-player-head"><strong id="tv-player-name"></strong>
+          <button class="btn" type="button" data-tv-stop="1">Close</button></div>
+        <video id="tv-video" controls playsinline></video>
+        <p id="tv-player-note" class="hint" role="status"></p>
+      </div>
+
+      <div class="subsection" id="tv-draft" hidden>
+        <h3 class="sub-title">Choose channels</h3>
+        <p class="hint" id="tv-draft-note"></p>
+        <div class="tv-fields">
+          <label>Name <input type="text" id="tv-name" maxlength="100"></label>
+          <label>Genre <select id="tv-genre"></select></label>
+          <label>Rating <select id="tv-rating"></select></label>
+        </div>
+        <div class="ws-add">
+          <label class="sr-only" for="tv-search">Search channels</label>
+          <input type="search" id="tv-search" placeholder="Search channels" autocomplete="off">
+          <button class="btn" type="button" data-tv-all="1">Keep all shown</button>
+          <button class="btn" type="button" data-tv-none="1">Keep none</button>
+          <button class="btn" type="button" id="tv-hunt" data-tv-hunt="1" hidden></button>
+        </div>
+        <p class="hint" id="tv-hunt-note" role="status"></p>
+        <div id="tv-rows"></div>
+        <button class="btn" type="button" id="tv-more" data-tv-more="1" hidden>Show more</button>
+        <div class="tv-save">
+          <button class="btn primary" type="button" data-tv-save="1"><span id="tv-count"></span></button>
+          <button class="btn" type="button" data-tv-cancel="1">Cancel</button>
+        </div>
+      </div>
+
+      <div class="subsection">
+        <h3 class="sub-title">Your channels <span class="hint" id="tv-total"></span></h3>
+        <div id="tv-saved"></div>
       </div>
     </section>
 

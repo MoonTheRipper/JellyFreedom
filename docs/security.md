@@ -18,6 +18,7 @@ leaves over your normal connection.
 | **Indexer searches** (Prowlarr, FlareSolverr) | host network | **No — your real IP** |
 | **Metadata lookups** (TMDB posters, episode data, from both the orchestrator and Jellyfin) | host network | **No — your real IP** |
 | **Web sources** — extracting a pasted link, and streaming it | orchestrator → `jf-netnsproxy` inside the namespace → `wg0-vpntorrent` | **Yes**, with the same kill switch |
+| **Live TV** — reading a playlist, its logos, previews and every channel | orchestrator → `jf-netnsproxy` inside the namespace → `wg0-vpntorrent` | **Yes**, with the same kill switch |
 | Jellyfin ↔ your Apple TV, phone, browser | your LAN | **No**, deliberately — tunnelling it would only add latency |
 | Orchestrator ↔ TorrServer | the `10.42.0.0/30` link between host and namespace | Never leaves the machine |
 
@@ -59,6 +60,27 @@ somebody there watched that video. Proxying hides where you are, not that it hap
 
 **Nothing about the link is written to disk except the page URL.** The media URL — the signed,
 expiring CDN link — exists only in memory, and only for as long as it is valid.
+
+### Live TV is tunnelled because Jellyfin never sees a channel's address
+
+Jellyfin fetches an IPTV channel itself, from your home address, and many channels are plain
+HTTP, so your provider can see exactly what you watch. JellyFreedom puts itself in between:
+Jellyfin is given a playlist of JellyFreedom's own addresses, and JellyFreedom fetches the real
+ones through the same proxy as web sources.
+
+- **A channel cannot point a player elsewhere.** A stream is described by a small text file
+  that names more addresses: the video pieces, encryption keys, alternative qualities, adverts.
+  Each one is replaced with a JellyFreedom link before anything is passed on. A stream that
+  uses something that cannot be replaced safely is refused.
+- **The links are sealed.** They need no login, because Jellyfin has none to give, so each
+  carries its real address encrypted and signed. Nobody can make one up to use your server as a
+  proxy, and the station's address does not appear in Jellyfin's logs.
+- **When the tunnel is down, channels stop.** There is no direct fallback.
+- **An uploaded playlist stays here.** It is read on your server and kept in its database, so you
+  can change your selection later. Removing the playlist deletes it. These files often contain
+  the user name and password of a subscription, and so do backups of that database.
+
+A playlist added to Jellyfin directly has none of this protection.
 
 ---
 

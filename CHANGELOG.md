@@ -9,6 +9,22 @@ Entries for 0.1.0 – 0.2.1 are backfilled from the published GitHub release not
 
 ## [Unreleased]
 
+### Added
+- **Live TV.** Paste an IPTV playlist into the dashboard's new **Live TV** section, preview the
+  channels, remove the ones you do not want, and the rest appear in Jellyfin under Live TV.
+  Playlists, logos, previews and channels are all fetched through the VPN, and stop when it is
+  down. Channels that do not work are found and left out for you.
+- **Playlists as files.** Upload one instead of pasting an address. Files and addresses can both
+  be M3U, PLS, XSPF, ASX, W3U or other JSON, an Enigma2 bouquet, CSV or plain text.
+- **Find working channels** tests every channel in a long list and shows only those that play.
+- **Ratings for channels.** Each one gets a genre and a rating from G to XXX, which Jellyfin's
+  parental controls then apply. Adult channels are held back until every Jellyfin account with a
+  rating limit also blocks unrated channels; the page can make that change for you.
+- New `live_tv.max_channels` setting, 60 by default.
+
+### Changed
+- `jf-netnsproxy` now runs on every install. It used to need yt-dlp.
+
 ## [0.9.0] - 2026-12-15
 
 ### Fixed

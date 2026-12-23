@@ -121,6 +121,17 @@ There is no way to place one as an episode of a show.
 
 ---
 
+## Live TV: what is not covered yet
+
+**No programme guide.** Jellyfin lists channels without saying what is on. Playlists often name
+an XMLTV guide in `x-tvg-url`; fetching it through the proxy, trimming it to the kept channels
+and serving it next to the tuner playlist would fill it in. It would also bring per-programme
+ratings, which Jellyfin reads from XMLTV.
+
+**Ratings are per channel.** Until there is a guide, a channel has one rating all day.
+
+**HLS and plain MPEG-TS only.** DASH, RTMP and UDP multicast channels are refused.
+
 ## Deliberately not planned
 
 - **Docker.** No.

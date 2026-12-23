@@ -266,6 +266,22 @@ Set these in a systemd drop-in for the relevant unit if you need them.
 
 ---
 
+## `live_tv`
+
+Channels added in the dashboard's **Live TV** section. The feature needs no configuration; it
+uses the VPN proxy named by `web_sources.proxy_addr`, even when `web_sources` itself is off.
+
+```yaml
+live_tv:
+  max_channels: 60
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `max_channels` | `60` | The most channels you can keep, across every playlist. Jellyfin shows them as one flat list, so a few dozen is about what stays usable. |
+
+---
+
 ## `web_sources`
 
 Paste a video page URL in the dashboard's **Links** section and it becomes an entry in your

@@ -712,6 +712,39 @@ func (s *Store) migrate() error {
 		last_ok_at DATETIME,
 		last_error TEXT     NOT NULL DEFAULT ''
 	);
+	-- livetv_*: IPTV playlists and the channels KEPT from them. See livetv.go.
+	CREATE TABLE IF NOT EXISTS livetv_sources (
+		id         INTEGER  PRIMARY KEY AUTOINCREMENT,
+		url        TEXT     NOT NULL UNIQUE,
+		name       TEXT     NOT NULL DEFAULT '',
+		genre      TEXT     NOT NULL,
+		rating     TEXT     NOT NULL,
+		added_by   TEXT     NOT NULL DEFAULT '',
+		added_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		fetched_at DATETIME,
+		last_error TEXT     NOT NULL DEFAULT ''
+	);
+	-- An uploaded playlist, gzipped. A URL can be read again; a file cannot.
+	CREATE TABLE IF NOT EXISTS livetv_files (
+		source_url TEXT PRIMARY KEY,
+		data       BLOB NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS livetv_channels (
+		id         TEXT     PRIMARY KEY,
+		source_id  INTEGER  NOT NULL,
+		number     INTEGER  NOT NULL UNIQUE,
+		name       TEXT     NOT NULL,
+		tvg_id     TEXT     NOT NULL DEFAULT '',
+		logo       TEXT     NOT NULL DEFAULT '',
+		url        TEXT     NOT NULL,
+		user_agent TEXT     NOT NULL DEFAULT '',
+		referrer   TEXT     NOT NULL DEFAULT '',
+		genre      TEXT     NOT NULL,
+		rating     TEXT     NOT NULL,
+		last_ok_at DATETIME,
+		last_error TEXT     NOT NULL DEFAULT '',
+		UNIQUE(source_id, url)
+	);
 	CREATE TABLE IF NOT EXISTS subscriptions (
 		id           INTEGER  PRIMARY KEY AUTOINCREMENT,
 		tmdb_id      INTEGER  NOT NULL,
