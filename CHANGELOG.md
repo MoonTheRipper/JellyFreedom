@@ -32,6 +32,14 @@ Entries for 0.1.0 – 0.2.1 are backfilled from the published GitHub release not
 ### Changed
 - `jf-netnsproxy` now runs on every install. It used to need yt-dlp.
 
+### Fixed
+- **Requesting a season left out episodes that were only in a library the account cannot see**,
+  or that somebody else had requested into one. They were counted as already there, so the
+  account did not get them, and the count hinted at a copy it should know nothing about. They
+  are now requested like any other episode. Accounts that see every library were not affected.
+- Removing a single episode could answer "episode not in library" when another copy of it was in
+  a library the account cannot see.
+
 ## [0.9.0] - 2026-12-15
 
 ### Fixed

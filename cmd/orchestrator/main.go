@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1321,9 +1322,9 @@ func main() {
 		if title == "" {
 			title = fmt.Sprintf("TMDB #%d", req.TMDBID)
 		}
-		// Episodes already in the library or in flight are skipped, which makes "Request
-		// All" / "Request Remaining" idempotent.
-		queued, skipped, failed := enqueueEpisodes(db, store.QueueItem{
+		// Episodes the caller already has or that are in flight are skipped, which makes
+		// "Request All" / "Request Remaining" idempotent.
+		queued, skipped, failed := enqueueEpisodes(db, store.ViewerOf(user), store.QueueItem{
 			TMDBID: req.TMDBID, Title: title, Year: req.Year, PosterURL: safePosterURL(req.PosterURL),
 			Season: req.Season, LibraryName: libName, RequestedBy: requestedBy,
 		}, episodes)
@@ -2084,23 +2085,23 @@ func main() {
 			jsonErr(w, "tmdb_id, season, episode required", http.StatusBadRequest)
 			return
 		}
-		item, err := db.GetEpisode(req.TMDBID, req.Season, req.Episode)
+		// Looked up among the rows the caller can see: a copy in a hidden library may stand
+		// beside theirs, and finding that one first would answer "not in library" about an
+		// episode they are looking at.
+		user := api.UserFromContext(r)
+		items, err := db.VisibleItemsByTMDB(req.TMDBID, "tv", store.ViewerOf(user))
 		if err != nil {
 			httpFail(w, r, http.StatusInternalServerError, "could not read the library", err)
 			return
 		}
-		if item == nil {
+		at := slices.IndexFunc(items, func(it *store.Item) bool {
+			return it.Season == req.Season && it.Episode == req.Episode
+		})
+		if at < 0 {
 			jsonErr(w, "episode not in library", http.StatusNotFound)
 			return
 		}
-		user := api.UserFromContext(r)
-		if ok, err := visibleItem(user, item); err != nil {
-			httpFail(w, r, http.StatusInternalServerError, "could not check library access", err)
-			return
-		} else if !ok {
-			jsonErr(w, "episode not in library", http.StatusNotFound)
-			return
-		}
+		item := items[at]
 		if !mayRemove(user, item) {
 			jsonErr(w, "that item belongs to someone else", http.StatusForbidden)
 			return

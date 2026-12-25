@@ -1381,8 +1381,9 @@ func (s *Store) backfillEpisodeNumbers() error {
 	return nil
 }
 
-// EpisodeActive reports whether a TV episode is already ready in the library or
-// already pending/processing in the queue — used to skip redundant enqueues.
+// EpisodeActive reports whether a TV episode is already ready in ANY library or
+// already pending/processing in the queue — used to skip redundant enqueues. It is the
+// BACKGROUND JOB view; a request made by a person asks VisibleEpisodeActive.
 // On a DB error it reports true (fail CLOSED): skipping a possible duplicate is
 // strictly safer than enqueuing a second copy of an episode we may already have.
 func (s *Store) EpisodeActive(tmdbID, season, episode int) (bool, error) {
@@ -1390,31 +1391,48 @@ func (s *Store) EpisodeActive(tmdbID, season, episode int) (bool, error) {
 }
 
 // ProviderEpisodeActive is EpisodeActive keyed on a provider-qualified title id.
+func (s *Store) ProviderEpisodeActive(provider, providerID string, season, episode int) (bool, error) {
+	return s.episodeActive(provider, providerID, season, episode, Viewer{IsAdmin: true})
+}
+
+// VisibleEpisodeActive is EpisodeActive for the libraries the viewer may see. An episode
+// that is only in a hidden library, or only on its way into one, is absent for them: it
+// must be fetched into a library they can use, and the "already there" count a season
+// request answers with must not include it.
+func (s *Store) VisibleEpisodeActive(tmdbID, season, episode int, v Viewer) (bool, error) {
+	return s.episodeActive(ProviderTMDB, strconv.Itoa(tmdbID), season, episode, v)
+}
+
+// episodeActive is the one body behind the three above, so the rule cannot drift.
 //
 // Neither query filters on media_type, which is deliberate and matches the behaviour
 // this had before providers existed: an episode number is only ever non-zero on TV
 // rows, so the season/episode predicate already excludes movies.
-func (s *Store) ProviderEpisodeActive(provider, providerID string, season, episode int) (bool, error) {
+func (s *Store) episodeActive(provider, providerID string, season, episode int, v Viewer) (bool, error) {
 	if provider == "" {
 		provider = ProviderTMDB
 	}
-	var n int
-	if err := s.db.QueryRow(
+	args := []any{provider, providerID, season, episode}
+	and := ""
+	if scope, scopeArgs := v.libraryScope(); scope != "" {
+		and = ` AND ` + scope
+		args = append(args, scopeArgs...)
+	}
+	for _, q := range []string{
 		`SELECT COUNT(*) FROM items
          WHERE provider=? AND provider_id=? AND season=? AND episode=? AND status='ready'`,
-		provider, providerID, season, episode).Scan(&n); err != nil {
-		return true, err
-	}
-	if n > 0 {
-		return true, nil
-	}
-	if err := s.db.QueryRow(
 		`SELECT COUNT(*) FROM queue
          WHERE provider=? AND provider_id=? AND season=? AND episode=? AND status IN ('pending','processing')`,
-		provider, providerID, season, episode).Scan(&n); err != nil {
-		return true, err
+	} {
+		var n int
+		if err := s.db.QueryRow(q+and, args...).Scan(&n); err != nil {
+			return true, err
+		}
+		if n > 0 {
+			return true, nil
+		}
 	}
-	return n > 0, nil
+	return false, nil
 }
 
 // SetPrivate toggles the is_private flag on an item by strm path.

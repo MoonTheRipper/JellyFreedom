@@ -167,7 +167,8 @@ How it is enforced, and what to check if you change it:
   silently redirected: `POST /request`, `POST /request/season`, `POST /api/batch/request` and
   `POST /api/subscriptions` authorise the destination before doing any work. A request that names no library
   resolves to the configured default when the caller may use it, otherwise to the first
-  library of that type they can.
+  library of that type they can. What a request skips as already there is judged the same way:
+  a copy in a hidden library, or on its way into one, is neither skipped nor counted.
 - **Responses are deliberately indistinguishable.** "No such library" and "that library
   exists but is not yours" are the same `400 unknown library`, because a caller who can
   tell them apart can enumerate every library on the box by guessing names. Likewise a

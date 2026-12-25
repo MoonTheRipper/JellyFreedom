@@ -288,6 +288,33 @@ var visibilityReadPaths = []readPath{
 		}
 		return normalise(out)
 	}},
+	{"VisibleEpisodeActive", func(t *testing.T, f *libFixture, v Viewer) []string {
+		// A bare yes or no, and still a disclosure: a season request turns it into the
+		// "already there" count it answers with. Probed on the library rows and on the
+		// queue rows, because it reads both. The fixture's rows are movies, which sit at
+		// season 0, episode 0; the check does not look at the media type.
+		var out []string
+		for _, lib := range f.libraries() {
+			ids := []int{f.itemTMDB[lib]}
+			for _, owner := range []string{"alice", "bob"} {
+				row, err := f.s.GetQueueItem(f.pendingQueue[owner][lib])
+				if err != nil || row == nil {
+					t.Fatalf("GetQueueItem: %v %v", row, err)
+				}
+				ids = append(ids, row.TMDBID)
+			}
+			for _, id := range ids {
+				active, err := f.s.VisibleEpisodeActive(id, 0, 0, v)
+				if err != nil {
+					t.Fatalf("VisibleEpisodeActive: %v", err)
+				}
+				if active {
+					out = append(out, lib)
+				}
+			}
+		}
+		return normalise(out)
+	}},
 	{"FilterLibraries", func(t *testing.T, f *libFixture, v Viewer) []string {
 		got, err := f.s.FilterLibraries(v, f.libraries())
 		if err != nil {
