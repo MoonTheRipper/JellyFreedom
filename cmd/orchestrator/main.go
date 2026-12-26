@@ -1317,45 +1317,16 @@ func main() {
 		if user != nil {
 			requestedBy = user.Username
 		}
-		var queued []int64
-		skipped, failed := 0, 0
-		for _, ep := range episodes {
-			// Skip episodes already ready in the library or already in flight in the
-			// queue — makes "Request All" / "Request Remaining" idempotent.
-			active, err := db.EpisodeActive(req.TMDBID, req.Season, ep.Number)
-			if err != nil {
-				slog.Error("season request: episode-active check failed; skipping to avoid a duplicate",
-					"tmdb", req.TMDBID, "season", req.Season, "episode", ep.Number, "err", err)
-			}
-			if active {
-				skipped++
-				continue
-			}
-			title := req.Title
-			if title == "" {
-				title = fmt.Sprintf("TMDB #%d", req.TMDBID)
-			}
-			// Supersede a prior failed/cancelled attempt for this episode (EpisodeActive only
-			// skips ready/in-flight, so a failed episode re-enqueues here) — drop the stale row
-			// so it can't keep painting the season ring red after the retry succeeds.
-			if err := db.ClearTerminalQueue(req.TMDBID, "tv", req.Season, ep.Number); err != nil {
-				slog.Warn("could not clear terminal queue rows", "tmdb", req.TMDBID, "err", err)
-			}
-			qItem := &store.QueueItem{
-				TMDBID: req.TMDBID, MediaType: "tv",
-				Title: title, Year: req.Year, PosterURL: safePosterURL(req.PosterURL),
-				Season: req.Season, Episode: ep.Number,
-				LibraryName: libName, RequestedBy: requestedBy,
-			}
-			id, err := db.Enqueue(qItem)
-			if err != nil {
-				slog.Error("season request: enqueue failed",
-					"tmdb", req.TMDBID, "season", req.Season, "episode", ep.Number, "err", err)
-				failed++
-				continue
-			}
-			queued = append(queued, id)
+		title := req.Title
+		if title == "" {
+			title = fmt.Sprintf("TMDB #%d", req.TMDBID)
 		}
+		// Episodes already in the library or in flight are skipped, which makes "Request
+		// All" / "Request Remaining" idempotent.
+		queued, skipped, failed := enqueueEpisodes(db, store.QueueItem{
+			TMDBID: req.TMDBID, Title: title, Year: req.Year, PosterURL: safePosterURL(req.PosterURL),
+			Season: req.Season, LibraryName: libName, RequestedBy: requestedBy,
+		}, episodes)
 		// If the show is still airing, auto-subscribe so new episodes are grabbed
 		// as they release (idempotent per tmdb_id+season).
 		subscribed := false
@@ -1377,7 +1348,7 @@ func main() {
 		}
 
 		jsonOK(w, map[string]any{
-			"enqueued":   len(queued),
+			"enqueued":   queued,
 			"skipped":    skipped,
 			"failed":     failed,
 			"total":      len(episodes),
@@ -1385,6 +1356,12 @@ func main() {
 			"subscribed": subscribed,
 		})
 	})))
+
+	// POST /api/batch/match and /api/batch/request — a pasted list of titles (batch.go).
+	registerBatchRequests(mux, &batchRequests{
+		db: db, tmdb: tmdbClient, library: requestLibrary, refuse: libraryRefusal,
+		preflight: func(ctx context.Context) string { return preflight(ctx, indexerClient, tsClient) },
+	})
 
 	// Stream proxy — lets LAN clients (Apple TV, browser) fetch torrent streams
 	// directly without Jellyfin transcoding. The .strm file points here; we

@@ -2,7 +2,7 @@
    Hash routing. Survives reload, gives back/forward, and makes every title
    deep-linkable.
 
-   Routes:  (empty) | #library | #queue | #calendar
+   Routes:  (empty) | #library | #queue | #calendar | #list
             #search/<encoded query>
             #movie/<id> | #tv/<id>[/s/<season>[/e/<episode>]]
 
@@ -11,7 +11,7 @@
    that failed. Now the route carries it.
    ========================================================================== */
 
-const PAGES = ['home', 'library', 'queue', 'calendar'];
+const PAGES = ['home', 'library', 'queue', 'calendar', 'list'];
 
 let currentPage = 'home';
 let renderedRoute = '';     // last hash WE rendered, so self-set changes are ignored

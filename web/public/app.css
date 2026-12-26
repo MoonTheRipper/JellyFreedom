@@ -1092,3 +1092,69 @@ select.lib-picker{flex:1}
   .browse-results-head{padding:0 14px 10px}
   .browse-pager{padding-bottom:32px}
 }
+
+/* ── Request a list (modules/batch.js) ───────────────────────────────────── */
+#batch-bar[hidden],#batch-clear[hidden]{display:none}
+a.btn{line-height:normal} /* the same height as a button beside it */
+.batch-wrap{max-width:900px;margin:0 auto;padding:26px 20px 40px}
+.batch-wrap h1{font-size:20px;font-weight:700}
+.batch-intro{color:var(--muted2);margin:6px 0 14px;max-width:70ch}
+#batch-text{width:100%;min-height:150px;resize:vertical;padding:12px 14px;border-radius:var(--r-md);
+  background:var(--surface);border:1px solid var(--border);color:var(--text);font-size:14px;line-height:1.6;outline:none}
+#batch-text::placeholder{color:var(--muted)}
+.batch-actions{display:flex;gap:8px;margin:10px 0 22px}
+#batch-results{scroll-margin-top:calc(70px + var(--sat))}
+.bt-controls{align-items:flex-end;margin-bottom:6px}
+.bt-controls .bf-field{flex:0 1 auto}
+.bt-group{margin-top:20px}
+.bt-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.bt-head h2{font-size:15px;font-weight:700}
+.bt-list{list-style:none;border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden}
+.bt-row{display:flex;gap:12px;padding:12px 14px;background:var(--surface);align-items:flex-start}
+.bt-row + .bt-row{border-top:1px solid var(--border)}
+.bt-row.on{background:var(--surface2)}
+/* The whole left edge is the target: a 44px box a thumb cannot miss. */
+.bt-tick{display:flex;align-items:center;justify-content:center;width:44px;min-height:66px;margin:-4px -8px -4px -12px;
+  flex-shrink:0;cursor:pointer}
+.bt-tick input{width:20px;height:20px;accent-color:var(--accent-strong);cursor:pointer}
+.bt-tick.done{cursor:default;color:var(--green)}
+.bt-poster{width:44px;height:66px;flex-shrink:0;border:none;border-radius:6px;overflow:hidden;padding:0;background:var(--border)}
+.bt-poster img{width:100%;height:100%;object-fit:cover}
+.bt-noposter{display:flex;width:100%;height:100%;align-items:center;justify-content:center;color:var(--muted)}
+.bt-main{flex:1;min-width:0}
+.bt-title,.bt-other-text{line-height:1.45}
+.bt-name{font-weight:700;overflow-wrap:anywhere}
+.bt-year{color:var(--muted2);margin-right:4px}
+.bt-line,.bt-why{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.bt-main > .bt-line:first-child{font-size:14px;color:var(--text);margin-bottom:6px}
+.bt-why.warn,.bt-extra.warn{color:var(--yellow)}
+.bt-row-actions{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-top:4px}
+.bt-row-actions select{max-width:100%;padding:6px 9px}
+.bt-link{background:none;border:none;color:var(--accent);font-size:12px;font-weight:600;padding:6px 0}
+.bt-link:hover{text-decoration:underline}
+.bt-others{margin-top:8px;display:grid;gap:6px}
+.bt-other{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;padding:8px;font-size:13px;
+  background:var(--bg);border:1px solid var(--border);border-radius:var(--r-sm)}
+.bt-other:hover{border-color:var(--accent)}
+.bt-other .bt-poster{width:34px;height:51px}
+.bt-other-text{min-width:0;display:grid;gap:2px}
+.bt-over{font-size:12px;color:var(--muted)}
+.bt-retry{display:flex;gap:8px;margin-top:4px}
+.bt-retry input{flex:1;min-width:0}
+.bt-extra{margin-top:16px;font-size:13px;color:var(--muted2)}
+.bt-extra summary{cursor:pointer}
+.bt-extra ul{margin:8px 0 0 18px;color:var(--muted);overflow-wrap:anywhere}
+.batch-bar{position:sticky;bottom:12px;z-index:20;margin-top:20px;padding:12px 14px;display:flex;align-items:center;
+  gap:14px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--r-md);
+  box-shadow:var(--sh-2)}
+.batch-bar .btn{font-size:14px;padding:10px 18px}
+#batch-bar-note{font-size:13px;color:var(--muted2)}
+@media (max-width:760px){
+  .batch-wrap{padding:18px 12px 24px}
+  #batch-text,.bt-retry input,.bt-row-actions select,.bt-controls select{font-size:16px} /* iOS zooms smaller inputs */
+  .bt-controls .bf-field{flex:1 1 100%}
+  .bt-controls .bf-seg{display:flex}
+  .bt-controls .bf-seg-btn{flex:1;padding:9px 6px}
+  .batch-bar{bottom:calc(74px + var(--sab))} /* above the tab bar */
+  .batch-bar .btn{width:100%}
+}

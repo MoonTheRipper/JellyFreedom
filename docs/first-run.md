@@ -276,6 +276,22 @@ Open the media UI at `http://<your-server>:1990/`, search for something, and req
 What you should see: the request is queued, resolves within a few seconds, and appears as a
 `.strm` in Jellyfin. Then play it from any Jellyfin client.
 
+**Several at once.** **Request a list**, on Home and on the Queue page, takes a pasted list of
+movies and shows, up to 200 titles. The layout does not matter: numbers, bullets, tables, commas
+and descriptions are worked out, and so is which titles are shows. Names with a year are matched
+best.
+
+1. Paste the list and press **Find titles**. Nothing is requested yet.
+2. Look at **Check these** first. They are guesses, and each says what does not agree. **Not this
+   one?** lists the other possibilities. Everything under **Found** is already ticked.
+3. For shows, choose all seasons, the first or the latest. A season named in the list ("Season 2",
+   "S01-S03") is kept.
+4. Press **Request**.
+
+Requests are fetched one at a time, movies first, and most take less than a minute. The
+page says roughly how long the whole list will take, which for every season of a few shows can be
+hours. A title you request by hand in the meantime goes ahead of the list.
+
 **What "normal" looks like on a cold start:**
 
 - **The very first search after an idle period can take 90 seconds or more** and may time out.

@@ -149,6 +149,11 @@ Three things to know:
 Videos a site offers only as an adaptive stream (HLS or DASH) are refused with a message
 saying so, and so are live streams.
 
+### Can I request many movies and shows at once?
+
+Yes — **Request a list**, on Home and on the Queue page. Paste a list in any layout, check what
+was found, and request it. See [first-run.md](first-run.md#9-first-search-first-play).
+
 ### Can I watch live TV?
 
 Yes. Paste the address of an IPTV playlist into the dashboard's **Live TV** section, or upload

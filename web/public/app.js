@@ -15,6 +15,7 @@ import {loadHero} from './modules/hero.js';
 import {initLibrary, renderLibraryPage} from './modules/library.js';
 import {initQueue, pollQueue, renderQueuePage} from './modules/queue.js';
 import {initCalendar, loadCalendar} from './modules/calendar.js';
+import {initBatch} from './modules/batch.js';
 import {initModal, openItem, modalIsOpen, closeModalDOM} from './modules/modal.js';
 
 function el(id) { return document.getElementById(id); }
@@ -28,6 +29,7 @@ async function init() {
   initLibrary();
   initQueue();
   initCalendar();
+  initBatch();
   initModal();
 
   router.registerPage('home', () => { document.dispatchEvent(new CustomEvent('jf:layout')); });
@@ -37,6 +39,7 @@ async function init() {
   router.registerPage('library', () => { leaveSearch(); renderLibraryPage(); });
   router.registerPage('queue', () => { leaveSearch(); pollQueue(); renderQueuePage(); });
   router.registerPage('calendar', () => { leaveSearch(); loadCalendar(); });
+  router.registerPage('list', leaveSearch);
   router.configure({
     openItem,
     modalIsOpen,

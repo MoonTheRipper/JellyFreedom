@@ -83,6 +83,13 @@ registered falls through to `RequireAdmin`** — the default is closed.
   provider-namespaced equivalents `GET /play/p/{provider}/movie/{id}` and
   `GET /play/p/{provider}/tv/{id}/{season}/{episode}` — which includes the `web` provider
   used by pasted links — and the legacy `GET /proxy/stream`. See *Streaming routes* below.
+- Live TV: `GET /livetv/playlist.m3u`, `GET /livetv/ch/{id}/index.m3u8`,
+  `GET /livetv/s/{token}/{name}` and `GET /livetv/logo/{token}`. Jellyfin has no session to
+  present, so each URL carries its own credential. The first two are signed with the play key. The
+  other two hold the upstream address encrypted and authenticated under it (AES-GCM), so nobody
+  can write one that points somewhere else. Everything is fetched through the VPN proxy, which
+  refuses private addresses, and upstream content types are never passed on. Rotating the play
+  key revokes them all.
 - `POST /webhook/jellyfin` — session-less by necessity, but secret-gated. See below.
 - `PUT` / `DELETE /api/provider/{provider}/items/{id}` and
   `GET /api/provider/{provider}/items` — the external-provider ingest API. Session-less by
@@ -90,7 +97,9 @@ registered falls through to `RequireAdmin`** — the default is closed.
   *The external-provider ingest API* below.
 - `POST /api/auth/login` — see *Sessions and login* below.
 
-**Session required (`RequireAuth`):** `POST /request`, `POST /request/season`, the queue
+**Session required (`RequireAuth`):** `POST /request`, `POST /request/season`,
+`POST /api/batch/match` and `POST /api/batch/request` (a pasted list: at most 100 KB and 200
+titles, 30 lists a minute per address, and six TMDB lookups at a time across all callers), the queue
 cancel/delete/diagnosis routes, `DELETE /api/queue/finished` (bulk clear — an admin clears
 everyone's terminal rows, a signed-in user only their own, and in-flight rows are never
 touched), subscription create/delete, the `POST /api/library/.../drop`
@@ -103,7 +112,8 @@ access controls described below — `/api/logs`, `/api/tasks`,
 `/api/services/{name}/restart`, `/api/vpn`, `/api/debug/releases`, `/api/websources*` —
 listing, previewing, adding and removing pasted video links, all four admin-only because
 adding one writes a file into a Jellyfin media root and runs an extractor against a
-caller-supplied URL — and every unregistered `/api/` path.
+caller-supplied URL — `/api/livetv*`, which fetches a caller-supplied playlist and can change
+Jellyfin's parental controls, and every unregistered `/api/` path.
 
 > **Fixed:** `GET /api/releases` was registered with no auth wrapper at all and returned
 > `picker.ScoredRelease`, which embeds `indexer.Release` and therefore its `magnet` field.
@@ -154,8 +164,8 @@ How it is enforced, and what to check if you change it:
   taking a `Viewer` is not in its audited read/mutation tables — a read path added later
   without a filter fails a test rather than leaking quietly.
 - **Writes are gated too.** Requesting into a library you cannot see is refused, never
-  silently redirected: `POST /request`, `POST /request/season` and `POST /api/subscriptions`
-  authorise the destination before doing any work. A request that names no library
+  silently redirected: `POST /request`, `POST /request/season`, `POST /api/batch/request` and
+  `POST /api/subscriptions` authorise the destination before doing any work. A request that names no library
   resolves to the configured default when the caller may use it, otherwise to the first
   library of that type they can.
 - **Responses are deliberately indistinguishable.** "No such library" and "that library

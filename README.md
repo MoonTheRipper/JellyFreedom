@@ -32,6 +32,10 @@ to request it.
 
 ![A title's page, with its artwork, details and cast](docs/img/title.png)
 
+**Request a whole list at once.** Paste one in any layout — a chatbot's suggestions, a table, a
+line of names. Movies and shows are told apart for you, and you see what was found before
+anything is requested.
+
 **Choose exactly which file you want** — or let it decide for you. Each option shows its
 quality, video and audio format, size, and how many people are sharing it, so you can tell
 a good file from a bad one at a glance.
