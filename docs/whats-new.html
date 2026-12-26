@@ -9,8 +9,8 @@
 <link rel="canonical" href="https://jellyfreedom.rippermoon.site/whats-new.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="JellyFreedom">
-<meta property="og:title" content="What's new in JellyFreedom 0.8.0">
-<meta property="og:description" content="Works with Jellyfin 12. Update with one command.">
+<meta property="og:title" content="What's new in JellyFreedom 0.10.0">
+<meta property="og:description" content="Live TV in Jellyfin, and requesting a whole list at once. Update with one command.">
 <meta property="og:url" content="https://jellyfreedom.rippermoon.site/whats-new.html">
 <meta property="og:image" content="https://jellyfreedom.rippermoon.site/img/social-card.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -44,6 +44,44 @@
   <h1>What&rsquo;s <span class="grad-text">new</span></h1>
   <p class="lead">The latest release, how to update, and anything you need to do afterwards.</p>
 
+  <article class="release" id="v0.10.0">
+    <div class="release-head">
+      <h2>0.10.0</h2>
+      <time datetime="2026-12-26">26 December 2026</time>
+    </div>
+    <p><b>Live TV in Jellyfin.</b> Paste the address of an IPTV playlist, or upload one as a file.
+    Preview the channels, remove the ones you don&rsquo;t want, and the rest appear in Jellyfin under
+    Live TV. Everything is fetched through your VPN, and stops if the VPN is down.</p>
+    <p style="margin-top:12px"><b>Request a whole list at once.</b> Paste a list of movies and shows, in
+    any layout. JellyFreedom works out what each title is and shows you before anything is
+    requested. You&rsquo;ll find it on Home and on the Queue page.</p>
+
+    <h3>Also new since 0.8</h3>
+    <ul>
+      <li><b>Find working channels</b> tests a long playlist and shows only the channels that play.</li>
+      <li><b>Genres and age ratings for channels</b>, which Jellyfin&rsquo;s parental controls then apply.</li>
+      <li><b>Cancel a whole show or season</b> from the queue with one button.</li>
+      <li><b>Removed shows stay removed.</b> Episodes still in the queue used to bring them back.</li>
+      <li><b>Asking again finds a better copy.</b> Request something that keeps buffering once more, and other releases are tried first.</li>
+      <li><b>Fewer films that start and then stall:</b> a release is now judged by the seeders it really connects to.</li>
+      <li><b>Pressing play again after a stall</b> keeps what was already buffered.</li>
+      <li><b>Season requests are complete</b> for accounts that can&rsquo;t see every library.</li>
+    </ul>
+
+    <h3>Update</h3>
+    <div class="code">
+      <button class="copy" type="button" data-copy-target="update-cmd">Copy</button>
+      <span class="prompt" aria-hidden="true">$</span> <code id="update-cmd">sudo jellyfreedom --update</code>
+    </div>
+
+    <h3>After updating</h3>
+    <ul>
+      <li>Nothing is required. Coming from 0.7 or older, see the notes under 0.8.0 below.</li>
+      <li>To add channels, open the dashboard and choose <b>Live TV</b>. The
+      <a href="https://github.com/MoonTheRipper/JellyFreedom/blob/main/docs/first-run.md#11-optional-add-live-tv-channels" target="_blank" rel="noopener">setup guide</a> explains each step.</li>
+    </ul>
+  </article>
+
   <article class="release" id="v0.8.0">
     <div class="release-head">
       <h2>0.8.0</h2>
@@ -61,13 +99,7 @@
       <li><b>Updates never go backwards:</b> <code>--update</code> won&rsquo;t replace a newer version with an older one.</li>
     </ul>
 
-    <h3>Update</h3>
-    <div class="code">
-      <button class="copy" type="button" data-copy-target="update-cmd">Copy</button>
-      <span class="prompt" aria-hidden="true">$</span> <code id="update-cmd">sudo jellyfreedom --update</code>
-    </div>
-
-    <h3>After updating</h3>
+    <h3>After updating from 0.7 or older</h3>
     <ul>
       <li>If you use the playback-stop webhook, run <code>sudo jellyfreedom webhook</code> once.</li>
       <li>On Jellyfin 12, if you turned <code>EnableLegacyAuthorization</code> back on to keep 0.7.6 working, turn it off again.</li>
