@@ -106,8 +106,8 @@ func seedLibFixture(t *testing.T) *libFixture {
 			}
 			f.pendingQueue[owner][lib] = seedQueueRow(t, s, owner, lib, base+1, "pending")
 			f.terminalQueue[owner][lib] = seedQueueRow(t, s, owner, lib, base+2, "done")
-			// subscriptions is UNIQUE(tmdb_id, season), so the two owners cannot share a
-			// tmdb id even across different libraries.
+			// A tmdb id per row: an account has one subscription to a season, so its two
+			// libraries cannot share one.
 			f.subs[owner][lib] = seedSubscription(t, s, owner, lib, base+3)
 		}
 	}
@@ -311,6 +311,25 @@ var visibilityReadPaths = []readPath{
 				if active {
 					out = append(out, lib)
 				}
+			}
+		}
+		return normalise(out)
+	}},
+	{"CancelledEpisodes", func(t *testing.T, f *libFixture, v Viewer) []string {
+		var out []string
+		for i, lib := range f.libraries() {
+			id, err := f.s.Enqueue(&QueueItem{TMDBID: 9000 + i, MediaType: "tv", Title: lib,
+				Season: 1, Episode: 1, LibraryName: lib, RequestedBy: "alice"})
+			if err != nil {
+				t.Fatalf("Enqueue: %v", err)
+			}
+			setQueueStatus(t, f.s, id, "cancelled")
+			got, err := f.s.CancelledEpisodes(9000+i, 1, v)
+			if err != nil {
+				t.Fatalf("CancelledEpisodes: %v", err)
+			}
+			if got[1] {
+				out = append(out, lib)
 			}
 		}
 		return normalise(out)

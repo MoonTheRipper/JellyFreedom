@@ -9,6 +9,16 @@ Entries for 0.1.0 – 0.2.1 are backfilled from the published GitHub release not
 
 ## [Unreleased]
 
+### Fixed
+- **Following a season is now separate for each account.** It used to be shared by the whole
+  household: when a second account requested or subscribed to a season somebody already followed,
+  new episodes went to the second account's library and the first account stopped getting them.
+  Each account now has its own subscription, delivered to its own library. If yours was taken
+  over before this version, subscribe to the season again.
+- The check for new episodes skipped one that was only in a library the account cannot see, or
+  that somebody had cancelled there.
+- The **Subscribe** button showed an admin other people's subscriptions as their own.
+
 ## [0.10.0] - 2026-12-26
 
 ### Added

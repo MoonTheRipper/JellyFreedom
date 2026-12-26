@@ -239,8 +239,12 @@ export async function loadMe() {
 
 /* ── Derived helpers ─────────────────────────────────────────────────────── */
 
+/** findSub — the signed-in account's own subscription. An admin is sent everybody's, and
+ *  the button must not say "Subscribed", or unsubscribe, on someone else's. */
 export function findSub(tmdbId, season) {
-  return state.subscriptions.find(s => s.tmdb_id === tmdbId && s.season === season) || null;
+  const me = state.user ? state.user.username : '';
+  return state.subscriptions.find(s =>
+    s.tmdb_id === tmdbId && s.season === season && s.requested_by === me) || null;
 }
 
 /** isAiring — zero-cost, from the subscriptions already loaded at boot. It is

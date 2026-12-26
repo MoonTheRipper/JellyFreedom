@@ -516,7 +516,7 @@ func (s *Store) FilterLibraries(v Viewer, names []string) ([]string, error) {
 // Provider and ProviderID are present on the struct so the API shape matches Item and
 // QueueItem, but the subscriptions TABLE is NOT provider-partitioned yet and the fields
 // are derived rather than stored — always ("tmdb", the tmdb_id). Partitioning it means
-// rebuilding UNIQUE(tmdb_id, season), which is a table rebuild rather than an additive
+// rebuilding the UNIQUE constraint, which is a table rebuild rather than an additive
 // column, so it is deliberately out of this change. Until then UpsertSubscription
 // REFUSES a non-TMDB subscription outright rather than writing a row whose provider
 // would be silently dropped and whose identity would collide with TMDB's.
@@ -756,12 +756,15 @@ func (s *Store) migrate() error {
 		is_airing    INTEGER  NOT NULL DEFAULT 1,
 		last_checked DATETIME,
 		created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		UNIQUE(tmdb_id, season)
+		UNIQUE(tmdb_id, season, requested_by)
 	);`)
 	if err != nil {
 		return err
 	}
 	if err := s.migrateItemsConstraint(); err != nil {
+		return err
+	}
+	if err := s.migrateSubscriptionOwner(); err != nil {
 		return err
 	}
 	// Additive column migrations. addColumn tolerates ONLY "duplicate column name"
@@ -1026,6 +1029,48 @@ func (s *Store) migrateQueueIdentityIndex() error {
 		return fmt.Errorf("create %s: %w", name, err)
 	}
 	return nil
+}
+
+// migrateSubscriptionOwner gives every account its own subscription to a season.
+//
+// The table was UNIQUE(tmdb_id, season), one subscription for the whole household. A second
+// account following the same season took over the first one's row and pointed it at its own
+// library, and the first account stopped getting new episodes. Widening the constraint is a
+// table rebuild, done in one transaction so that a failure leaves the old table as it was.
+func (s *Store) migrateSubscriptionOwner() error {
+	var ddl string
+	if err := s.db.QueryRow(
+		`SELECT sql FROM sqlite_master WHERE type='table' AND name='subscriptions'`).Scan(&ddl); err != nil {
+		return fmt.Errorf("read subscriptions DDL: %w", err)
+	}
+	if !strings.Contains(ddl, "UNIQUE(tmdb_id, season)") {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after a successful Commit
+	if _, err := tx.Exec(`
+	CREATE TABLE subscriptions_new (
+		id           INTEGER  PRIMARY KEY AUTOINCREMENT,
+		tmdb_id      INTEGER  NOT NULL,
+		season       INTEGER  NOT NULL,
+		title        TEXT     NOT NULL DEFAULT '',
+		poster_url   TEXT     NOT NULL DEFAULT '',
+		library_name TEXT     NOT NULL DEFAULT '',
+		requested_by TEXT     NOT NULL DEFAULT '',
+		is_airing    INTEGER  NOT NULL DEFAULT 1,
+		last_checked DATETIME,
+		created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(tmdb_id, season, requested_by)
+	);
+	INSERT INTO subscriptions_new (` + subCols + `) SELECT ` + subCols + ` FROM subscriptions;
+	DROP TABLE subscriptions;
+	ALTER TABLE subscriptions_new RENAME TO subscriptions;`); err != nil {
+		return fmt.Errorf("give each account its own subscriptions: %w", err)
+	}
+	return tx.Commit()
 }
 
 // migrateAdminUser promotes the old dashboard_password_hash setting into a proper
@@ -1383,7 +1428,7 @@ func (s *Store) backfillEpisodeNumbers() error {
 
 // EpisodeActive reports whether a TV episode is already ready in ANY library or
 // already pending/processing in the queue — used to skip redundant enqueues. It is the
-// BACKGROUND JOB view; a request made by a person asks VisibleEpisodeActive.
+// library-blind view; a request made for a person asks VisibleEpisodeActive.
 // On a DB error it reports true (fail CLOSED): skipping a possible duplicate is
 // strictly safer than enqueuing a second copy of an episode we may already have.
 func (s *Store) EpisodeActive(tmdbID, season, episode int) (bool, error) {
@@ -2380,11 +2425,13 @@ func scanSubscription(sc scanner) (*Subscription, error) {
 	return &s, nil
 }
 
-// UpsertSubscription creates or refreshes a subscription (idempotent per tmdb_id+season).
+// UpsertSubscription creates or refreshes an account's subscription to a season (idempotent
+// per tmdb_id+season+requested_by). Following it again into another library moves it there;
+// it never touches another account's subscription to the same season.
 //
 // It reconciles the identity like the other write paths, and then REFUSES anything that
 // is not TMDB. That refusal is the honest thing to do rather than a limitation to
-// apologise for: the table's uniqueness constraint is UNIQUE(tmdb_id, season), so a
+// apologise for: the table's uniqueness constraint is keyed on tmdb_id, so a
 // non-TMDB subscription would be stored with tmdb_id 0 and would collide, season for
 // season, with every other non-TMDB subscription — the exact silent collapse this whole
 // change exists to prevent, just moved one table over. Widening it means rebuilding that
@@ -2397,13 +2444,13 @@ func (s *Store) UpsertSubscription(sub *Subscription) error {
 	if sub.Provider != ProviderTMDB {
 		return fmt.Errorf(
 			"store: subscriptions are TMDB-only for now; provider %q cannot be subscribed to "+
-				"(the table's UNIQUE(tmdb_id, season) constraint has no provider dimension yet)",
+				"(the table's UNIQUE constraint has no provider dimension yet)",
 			sub.Provider)
 	}
 	_, err := s.db.Exec(`
 	INSERT INTO subscriptions (tmdb_id, season, title, poster_url, library_name, requested_by, is_airing)
 	VALUES (?, ?, ?, ?, ?, ?, 1)
-	ON CONFLICT(tmdb_id, season) DO UPDATE SET
+	ON CONFLICT(tmdb_id, season, requested_by) DO UPDATE SET
 		title=COALESCE(NULLIF(excluded.title,''), title),
 		poster_url=COALESCE(NULLIF(excluded.poster_url,''), poster_url),
 		library_name=COALESCE(NULLIF(excluded.library_name,''), library_name),
@@ -2412,6 +2459,7 @@ func (s *Store) UpsertSubscription(sub *Subscription) error {
 	return err
 }
 
+// SubscriptionExists reports whether ANY account follows the season.
 func (s *Store) SubscriptionExists(tmdbID, season int) (bool, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM subscriptions WHERE tmdb_id=? AND season=?`, tmdbID, season).Scan(&n)
@@ -2444,7 +2492,7 @@ func (s *Store) ListSubscriptions(v Viewer) ([]*Subscription, error) {
 
 // ListAiringSubscriptions returns subscriptions still flagged as airing (for the checker task).
 func (s *Store) ListAiringSubscriptions() ([]*Subscription, error) {
-	return s.querySubs(`SELECT ` + subCols + ` FROM subscriptions WHERE is_airing=1`)
+	return s.querySubs(`SELECT ` + subCols + ` FROM subscriptions WHERE is_airing=1 ORDER BY id`)
 }
 
 func (s *Store) querySubs(q string, args ...any) ([]*Subscription, error) {
