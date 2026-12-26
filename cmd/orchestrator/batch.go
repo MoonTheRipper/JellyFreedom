@@ -368,19 +368,14 @@ func (b *batchRequests) request(w http.ResponseWriter, r *http.Request) {
 // treats a movie that is ready as "find me a better copy"; in a list it only means the
 // movie is on the list.
 func (b *batchRequests) queueMovie(v store.Viewer, m batchPick, lib string) (bool, error) {
-	existing, err := b.db.GetByIdentity(m.TMDBID, "movie", 0, 0)
+	// Visible, because a copy in a library this viewer cannot see is, for them, not there;
+	// and items rather than one item, because it can stand beside a copy they do have.
+	items, err := b.db.VisibleItemsByTMDB(m.TMDBID, "movie", v)
 	if err != nil {
 		return false, err
 	}
-	if existing != nil && existing.Status == "ready" {
-		// A copy in a library this viewer cannot see is, for them, not there.
-		visible, err := b.db.CanUseLibrary(v, existing.LibraryName)
-		if err != nil {
-			return false, err
-		}
-		if visible {
-			return false, nil
-		}
+	if slices.ContainsFunc(items, func(it *store.Item) bool { return it.Status == "ready" }) {
+		return false, nil
 	}
 	active, err := b.db.ActiveQueueItem(m.TMDBID, "movie", 0, 0, v.Username)
 	if err != nil {
@@ -449,7 +444,7 @@ func (b *batchRequests) queueShows(ctx context.Context, v store.Viewer, shows []
 				continue
 			}
 			more = true
-			n, already, failed := enqueueEpisodes(b.db, store.QueueItem{
+			n, already, failed := enqueueEpisodes(b.db, v, store.QueueItem{
 				TMDBID: shows[i].TMDBID, Title: shows[i].Title, Year: shows[i].Year,
 				PosterURL: safePosterURL(shows[i].PosterURL), Season: p.seasons[round].number,
 				LibraryName: lib, RequestedBy: v.Username,
@@ -523,12 +518,12 @@ func seasonsToFollow(show *tmdb.Show, want []int) []int {
 	return out
 }
 
-// enqueueEpisodes queues the episodes of one season that are neither in the library nor in
-// flight already. Shared by POST /request/season and a pasted list, so "request all" is
-// idempotent the same way in both. tmpl is everything but the episode number.
-func enqueueEpisodes(db *store.Store, tmpl store.QueueItem, episodes []tmdb.Episode) (queued, skipped, failed int) {
+// enqueueEpisodes queues the episodes of one season that are neither in a library the viewer
+// can see nor on their way into one. Shared by POST /request/season and a pasted list, so
+// "request all" is idempotent the same way in both. tmpl is everything but the episode number.
+func enqueueEpisodes(db *store.Store, v store.Viewer, tmpl store.QueueItem, episodes []tmdb.Episode) (queued, skipped, failed int) {
 	for _, ep := range episodes {
-		active, err := db.EpisodeActive(tmpl.TMDBID, tmpl.Season, ep.Number)
+		active, err := db.VisibleEpisodeActive(tmpl.TMDBID, tmpl.Season, ep.Number, v)
 		if err != nil {
 			slog.Error("season request: episode-active check failed; skipping to avoid a duplicate",
 				"tmdb", tmpl.TMDBID, "season", tmpl.Season, "episode", ep.Number, "err", err)
@@ -537,7 +532,7 @@ func enqueueEpisodes(db *store.Store, tmpl store.QueueItem, episodes []tmdb.Epis
 			skipped++
 			continue
 		}
-		// Supersede a prior failed/cancelled attempt for this episode (EpisodeActive only
+		// Supersede a prior failed/cancelled attempt for this episode (the check above only
 		// skips ready/in-flight, so a failed episode re-enqueues here) — drop the stale row
 		// so it can't keep painting the season ring red after the retry succeeds.
 		if err := db.ClearTerminalQueue(tmpl.TMDBID, "tv", tmpl.Season, ep.Number); err != nil {

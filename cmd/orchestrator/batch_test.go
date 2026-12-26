@@ -310,6 +310,59 @@ func TestBatchKeepsAHiddenLibraryHidden(t *testing.T) {
 	}
 }
 
+// addReady puts a playable copy into a library, as the queue worker would.
+func (e *batchEnv) addReady(t *testing.T, tmdbID int, kind, title, lib string, season, episode int) {
+	t.Helper()
+	item := &store.Item{MediaType: kind, Title: title, InfoHash: strings.Repeat("a", 40),
+		StrmPath:    fmt.Sprintf("/%s/%d-%dx%d.strm", lib, tmdbID, season, episode),
+		LibraryName: lib, Status: "ready", Updated: time.Now().Add(-24 * time.Hour), RequestedBy: "root",
+		Season: season, Episode: episode}
+	item.SetTMDBIdentity(tmdbID)
+	if err := e.db.Upsert(item); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An episode kim cannot see is, for them, not there: it is queued like any other, and the
+// answer does not count it as one they already have.
+func TestBatchQueuesEpisodesThatOnlyAHiddenLibraryHas(t *testing.T) {
+	e := newBatchEnv(t)
+	e.addReady(t, 2, "tv", "Dark", "Adults tv", 1, 1)
+	if _, err := e.db.Enqueue(&store.QueueItem{TMDBID: 2, MediaType: "tv", Title: "Dark", Season: 1, Episode: 2,
+		LibraryName: "Adults tv", RequestedBy: "root", Priority: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e.addReady(t, 2, "tv", "Dark", "Kids tv", 2, 1)
+
+	var out batchOutcome
+	e.post(t, "kim", "/api/batch/request", pick(all(dark)), &out)
+	if out.Episodes != 3 || out.AlreadyEps != 1 {
+		t.Errorf("queued %d, already there %d; want 3 and 1 (only 2x1 is in a library kim sees)", out.Episodes, out.AlreadyEps)
+	}
+	want := []string{"Dark 1x2:Adults tv:root", "Dark 1x1:Kids tv:kim", "Dark 1x2:Kids tv:kim", "Dark 2x2:Kids tv:kim"}
+	if q := e.queue(t); !slices.Equal(q, want) {
+		t.Errorf("queue = %v\nwant    %v", q, want)
+	}
+
+	// The admin sees every library, so for them nothing of that is missing.
+	e.post(t, "root", "/api/batch/request", pick(fmt.Sprintf(dark, `,"seasons":[1]`)), &out)
+	if out.Episodes != 0 || out.AlreadyEps != 2 {
+		t.Errorf("the admin queued %d, already there %d; want 0 and 2", out.Episodes, out.AlreadyEps)
+	}
+}
+
+// With a copy in both libraries, the hidden one must not stand in front of kim's own.
+func TestBatchSeesYourCopyBesideAHiddenOne(t *testing.T) {
+	e := newBatchEnv(t)
+	e.addReady(t, 1, "movie", "Heat", "Adults movie", 0, 0)
+	e.addReady(t, 1, "movie", "Heat", "Kids movie", 0, 0)
+	var out batchOutcome
+	e.post(t, "kim", "/api/batch/request", pick(heat), &out)
+	if q := e.queue(t); out.Already != 1 || q != nil {
+		t.Errorf("outcome %+v, queued %v; kim already has this movie", out, q)
+	}
+}
+
 func TestBatchRefusesNonsense(t *testing.T) {
 	e := newBatchEnv(t)
 	for _, body := range []string{``, `{}`, `{"titles":[]}`, pick(`{"tmdb_id":0,"type":"movie","title":"x"}`),
