@@ -9,6 +9,8 @@ Entries for 0.1.0 – 0.2.1 are backfilled from the published GitHub release not
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
 ### Added
 - **Live TV.** Paste an IPTV playlist into the dashboard's new **Live TV** section, preview the
   channels, remove the ones you do not want, and the rest appear in Jellyfin under Live TV.
@@ -1117,7 +1119,8 @@ First public release.
   keys, and WireGuard configuration upload.
 - MIT licence.
 
-[Unreleased]: https://github.com/MoonTheRipper/JellyFreedom/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/MoonTheRipper/JellyFreedom/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/MoonTheRipper/JellyFreedom/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MoonTheRipper/JellyFreedom/compare/v0.8.4...v0.9.0
 [0.8.4]: https://github.com/MoonTheRipper/JellyFreedom/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/MoonTheRipper/JellyFreedom/compare/v0.8.2...v0.8.3
