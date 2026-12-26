@@ -272,7 +272,7 @@ from the dashboard:
 |---|---|---|
 | `library-health-check` | 30 min | Re-checks resolvability via the indexer; marks stale and revives. Never touches TorrServer. |
 | `orphan-cleanup` | 1 hour | Drops TorrServer torrents with no matching library entry. |
-| `subscription-check` | 6 hours | Enqueues newly-aired episodes of subscribed seasons, skipping any the user cancelled; retires ended shows. |
+| `subscription-check` | 6 hours | Enqueues newly-aired episodes of subscribed seasons, skipping any the user cancelled; retires ended shows. A subscription belongs to one account, and what is already there is judged by the libraries that account can see. |
 | `indexer-warmup` | 20 min | A lightweight search to keep FlareSolverr and the indexers warm. |
 | `poster-backfill` | startup / manual | Fetches missing posters. |
 | `session-cleanup` | 1 hour | Purges expired sessions. |
@@ -303,7 +303,8 @@ from the dashboard:
 
 ### Storage
 SQLite (`internal/store`), a single file: `settings`, `sessions`, `users`, `items`, `queue`,
-`subscriptions`. Migrations are additive.
+`subscriptions`. Migrations are additive, except where a uniqueness rule changed and the table
+is rebuilt.
 
 ### Interfaces
 - **Media UI** (`web/public`) — search, library, queue and calendar, with a release picker.

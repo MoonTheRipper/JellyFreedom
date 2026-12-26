@@ -123,12 +123,19 @@ func (s *Store) QueueStatus(id int64) (string, error) {
 //
 // A fresh request clears the cancelled row (ClearTerminalQueue), which is how a user
 // takes the episode back.
-func (s *Store) CancelledEpisodes(tmdbID, season int) (map[int]bool, error) {
+//
+// Only rows in libraries the viewer can see count: cancelling an episode in one library is
+// no decision about an account that follows the season into another and cannot see that one.
+func (s *Store) CancelledEpisodes(tmdbID, season int, v Viewer) (map[int]bool, error) {
 	id := TMDBIdentity(tmdbID, "tv", season, 0)
-	rows, err := s.db.Query(
-		`SELECT episode, status FROM queue
-		 WHERE provider=? AND provider_id=? AND media_type='tv' AND season=?
-		 ORDER BY created_at, id`, id.Provider, id.ProviderID, season)
+	q := `SELECT episode, status FROM queue
+		 WHERE provider=? AND provider_id=? AND media_type='tv' AND season=?`
+	args := []any{id.Provider, id.ProviderID, season}
+	if scope, scopeArgs := v.libraryScope(); scope != "" {
+		q += ` AND ` + scope
+		args = append(args, scopeArgs...)
+	}
+	rows, err := s.db.Query(q+` ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, err
 	}

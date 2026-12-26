@@ -486,6 +486,57 @@ func TestMigrateBackfillsProviderIdentity(t *testing.T) {
 	}
 }
 
+// TestMigrateGivesEachAccountItsOwnSubscription: the table was one subscription per season
+// for the whole household. Existing rows must survive the rebuild unchanged, and a second
+// account must then be able to follow the same season. Opening it again changes nothing.
+func TestMigrateGivesEachAccountItsOwnSubscription(t *testing.T) {
+	path := buildPreProviderDB(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO subscriptions
+		(id,tmdb_id,season,title,poster_url,library_name,requested_by,is_airing,last_checked,created_at) VALUES
+		(4,1622,14,'Supernatural','/p.jpg','TV Shows','alice',1,'2026-08-01 10:00:00','2026-07-01 09:00:00'),
+		(9,1622,15,'Supernatural','','TV Shows','bob',0,NULL,'2026-07-02 09:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	const dump = `SELECT group_concat(id||'|'||tmdb_id||'|'||season||'|'||title||'|'||poster_url||'|'||library_name||'|'||
+		requested_by||'|'||is_airing||'|'||coalesce(last_checked,'-')||'|'||created_at, char(10)) FROM (SELECT * FROM subscriptions ORDER BY id)`
+	var before, after string
+	if err := db.QueryRow(dump).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	for range 2 {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.db.QueryRow(dump).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if after != before {
+			t.Fatalf("subscriptions changed:\n%s\nwant\n%s", after, before)
+		}
+		s.Close()
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.UpsertSubscription(&Subscription{TMDBID: 1622, Season: 14, LibraryName: "Kids", RequestedBy: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := s.ListAiringSubscriptions()
+	if err != nil || len(subs) != 2 || subs[0].RequestedBy != "alice" || subs[0].LibraryName != "TV Shows" ||
+		subs[1].RequestedBy != "bob" || subs[1].ID <= 9 {
+		t.Fatalf("got %+v %+v, %v; want alice's untouched and one for bob", subs[0], subs[len(subs)-1], err)
+	}
+}
+
 // TestMigrateRebuildsTheIdentityIndex checks the drop-and-recreate, because
 // IF NOT EXISTS would have silently kept the old tmdb_id-only definition.
 func TestMigrateRebuildsTheIdentityIndex(t *testing.T) {

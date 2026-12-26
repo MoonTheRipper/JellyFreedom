@@ -346,7 +346,7 @@ func TestSubscriptionOwnership(t *testing.T) {
 		t.Fatalf("owner delete affected %d rows (err=%v), want 1", n, err)
 	}
 
-	// UpsertSubscription must be idempotent per (tmdb_id, season).
+	// UpsertSubscription must be idempotent per account and season.
 	for i := 0; i < 3; i++ {
 		if err := s.UpsertSubscription(&Subscription{TMDBID: 2, Season: 3, Title: "T", RequestedBy: "alice"}); err != nil {
 			t.Fatal(err)
@@ -355,6 +355,16 @@ func TestSubscriptionOwnership(t *testing.T) {
 	subs, _ = s.ListSubscriptions(vw("alice", false))
 	if len(subs) != 1 {
 		t.Fatalf("upsert created %d rows, want 1", len(subs))
+	}
+	// Another account following the same season gets its own, and leaves alice's alone.
+	if err := s.UpsertSubscription(&Subscription{TMDBID: 2, Season: 3, Title: "T", LibraryName: "L", RequestedBy: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := s.ListSubscriptions(vw("", true)); len(all) != 2 {
+		t.Fatalf("two accounts have %d subscriptions, want one each", len(all))
+	}
+	if subs, _ = s.ListSubscriptions(vw("alice", false)); len(subs) != 1 || subs[0].LibraryName != "" {
+		t.Fatalf("bob's subscription changed alice's: %+v", subs)
 	}
 	exists, err := s.SubscriptionExists(2, 3)
 	if err != nil || !exists {
@@ -1081,7 +1091,7 @@ func TestReconcileIdentityRejectsContradictions(t *testing.T) {
 }
 
 // TestSubscriptionsRefuseNonTMDBProviders. The subscriptions table is not
-// provider-partitioned yet — UNIQUE(tmdb_id, season) has no room for one — so a
+// provider-partitioned yet — its UNIQUE constraint has no room for one — so a
 // non-TMDB subscription would be stored as tmdb_id 0 and collide with every other
 // non-TMDB subscription for that season. Failing loudly beats losing rows.
 func TestSubscriptionsRefuseNonTMDBProviders(t *testing.T) {

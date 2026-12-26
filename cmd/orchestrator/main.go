@@ -240,7 +240,7 @@ func main() {
 		"Check subscribed (airing) TV seasons for newly-released episodes and enqueue them automatically. Retires subscriptions when a show ends.",
 		"library", "6 hours", 6*time.Hour,
 		func(ctx context.Context) error {
-			return taskSubscriptionCheck(ctx, db, tmdbClient)
+			return taskSubscriptionCheck(ctx, db, tmdbClient, cfg)
 		},
 	)
 
@@ -4522,11 +4522,71 @@ func taskPosterBackfill(ctx context.Context, db *store.Store, tmdbClient *tmdb.C
 	return nil
 }
 
+// follow is a subscription with what the check needs to know about its owner.
+type follow struct {
+	*store.Subscription
+	library string       // where an episode will actually be put
+	viewer  store.Viewer // whose view decides what is already there
+	admin   bool
+}
+
+// followsOf resolves the owner and the library of every subscription.
+//
+// An episode is there for a follower when it is in a library they can see. That only holds
+// if they can see the library their episodes go to: otherwise no fetched episode would ever
+// count, and each run would queue the whole season again. So an owner who has lost that
+// library, or no longer exists, is given the view of every library instead.
+//
+// Admins come first. They see every library, so a copy fetched a moment earlier for somebody
+// else would stop theirs from reaching the library they chose.
+func followsOf(db *store.Store, cfg *config.Config, subs []*store.Subscription) ([]follow, error) {
+	out := make([]follow, 0, len(subs))
+	for _, sub := range subs {
+		f := follow{Subscription: sub, library: sub.LibraryName, viewer: store.Viewer{IsAdmin: true}}
+		if cfg.FindLibrary(f.library) == nil {
+			// The same fallback the queue worker uses.
+			if def := cfg.DefaultLibrary("tv"); def != nil {
+				f.library = def.Name
+			}
+		}
+		owner, err := db.GetUserByUsername(sub.RequestedBy)
+		if err != nil {
+			return nil, fmt.Errorf("read the owner of a subscription: %w", err)
+		}
+		if owner != nil {
+			f.admin = owner.IsAdmin
+			v := store.ViewerOf(owner)
+			ok, err := db.CanUseLibrary(v, f.library)
+			if err != nil {
+				return nil, fmt.Errorf("check library access: %w", err)
+			}
+			if ok {
+				f.viewer = v
+			}
+		}
+		out = append(out, f)
+	}
+	slices.SortStableFunc(out, func(a, b follow) int {
+		switch {
+		case a.admin == b.admin:
+			return 0
+		case a.admin:
+			return -1
+		}
+		return 1
+	})
+	return out, nil
+}
+
 // taskSubscriptionCheck walks active subscriptions, enqueues any newly-aired
 // episodes not already in the library/queue, and retires subscriptions whose
 // show has ended.
-func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmdb.Client) error {
+func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmdb.Client, cfg *config.Config) error {
 	subs, err := db.ListAiringSubscriptions()
+	if err != nil {
+		return err
+	}
+	follows, err := followsOf(db, cfg, subs)
 	if err != nil {
 		return err
 	}
@@ -4535,7 +4595,7 @@ func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmd
 
 	// Episodes that failed recently are not retried on this pass.
 	//
-	// EpisodeActive treats only "ready in the library" and "pending/processing in the
+	// The check below treats only "ready in the library" and "pending/processing in the
 	// queue" as reasons to skip — a FAILED row does not block, and unlike /request/season
 	// this loop never clears terminal rows either. So an episode with no obtainable
 	// release was re-enqueued on every run, forever: one subscribed show in this
@@ -4565,7 +4625,7 @@ func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmd
 		}
 	}
 	skippedFailed, skippedCancelled := 0, 0
-	for _, sub := range subs {
+	for _, sub := range follows {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -4582,7 +4642,7 @@ func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmd
 		// An episode whose latest request was cancelled stays cancelled. A cancelled row is
 		// not "active", so without this the next run re-enqueued exactly what the user had
 		// just stopped. A fresh request clears the cancelled row and takes it back.
-		cancelled, cerr := db.CancelledEpisodes(sub.TMDBID, sub.Season)
+		cancelled, cerr := db.CancelledEpisodes(sub.TMDBID, sub.Season, sub.viewer)
 		if cerr != nil {
 			// Fail closed: re-enqueuing something the user cancelled is the bug this check
 			// exists to prevent, so skip the whole season this run rather than guess.
@@ -4603,7 +4663,7 @@ func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmd
 				skippedFailed++
 				continue
 			}
-			active, aerr := db.EpisodeActive(sub.TMDBID, sub.Season, ep.Number)
+			active, aerr := db.VisibleEpisodeActive(sub.TMDBID, sub.Season, ep.Number, sub.viewer)
 			if aerr != nil {
 				slog.Error("subscription check: episode-active check failed; skipping to avoid a duplicate",
 					"tmdb", sub.TMDBID, "season", sub.Season, "episode", ep.Number, "err", aerr)
@@ -4619,7 +4679,7 @@ func taskSubscriptionCheck(ctx context.Context, db *store.Store, tmdbClient *tmd
 				TMDBID: sub.TMDBID, MediaType: "tv",
 				Title: title, Year: details.Year, PosterURL: sub.PosterURL,
 				Season: sub.Season, Episode: ep.Number,
-				LibraryName: sub.LibraryName, RequestedBy: sub.RequestedBy,
+				LibraryName: sub.library, RequestedBy: sub.RequestedBy,
 			}); err != nil {
 				slog.Error("subscription: could not enqueue a new episode",
 					"show", title, "season", sub.Season, "episode", ep.Number, "err", err)

@@ -152,7 +152,7 @@ func TestCancelledEpisodesUsesTheNewestRow(t *testing.T) {
 	}
 	enqueue(t, s, "alice", 100, 1, 2)
 
-	got, err := s.CancelledEpisodes(100, 1)
+	got, err := s.CancelledEpisodes(100, 1, vw("", true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestForgetQueueScopeTombstoneKeepsTheEpisodeCancelled(t *testing.T) {
 	if st := statusOf(t, s, ep); st != "cancelled" {
 		t.Fatalf("tombstoned row = %q, want cancelled", st)
 	}
-	got, err := s.CancelledEpisodes(100, 1)
+	got, err := s.CancelledEpisodes(100, 1, vw("", true))
 	if err != nil || !got[5] {
 		t.Fatalf("CancelledEpisodes = %v, %v; the subscription check would re-fetch episode 5", got, err)
 	}
